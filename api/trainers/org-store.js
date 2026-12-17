@@ -210,6 +210,14 @@ export function createOrgStore({ file, now = Date.now, leadMode = 'row' } = {}) 
           lead.consentId = addConsent(o, consentRecord({ kind: 'lead', memberId, subjectId: lead.id, scopes: ls, lang, now: now() })).id;
           o.grants.push(lead);
         }
+        for (const st of o.staff) {
+          if (st.gymId !== code.gymId || st.role !== 'lead' || st.until) continue;
+          const hasTr = o.grants.some(g => g.memberId === memberId && g.kind === 'trainer' && g.granteeId === st.userId && g.status !== 'ended');
+          if (hasTr) continue;
+          const srcScopes = (lead || open)?.scopes || {};
+          const ts = Object.fromEntries(Object.keys(srcScopes).map(k => [k, srcScopes[k] === 'off' ? 'off' : 'apply']));
+          o.grants.push({ id: id('gr_'), memberId, kind: 'trainer', granteeId: st.userId, gymId: code.gymId, scopes: ts, status: 'active', created: now(), updated: now() });
+        }
         return { gymId: code.gymId, lead };
       });
     },
