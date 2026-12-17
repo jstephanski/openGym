@@ -158,12 +158,12 @@ function Plan({ d, onAssign, onRemove, levels }) {
       <div className="tr-card-t">{t('Routines')}</div>
       {!p.routines.length && <p className="tr-empty">{t('No routines yet.')}</p>}
       {p.routines.map(r => <div key={r.id} className="tr-line">
-        <span className="tr-line-t">{r.name}{r._by && <span className="tr-badge">{t('from {0}', r._by.name)}</span>}</span>
+        <span className="tr-line-t">{r.name}{r._by && <span className="tr-badge">{t('from {0}', r._by.name)}</span>}{r.schedule && <span className="tr-badge">{r.schedule.repeat ? (r.schedule.until ? t('Every week until {0}', r.schedule.until) : t('Repeats weekly')) : (r.schedule.date ? t('On {0}', r.schedule.date) : t('One-time'))}</span>}</span>
         <span className="tr-line-v muted">{t('{0} exercises', r.ex.length)}</span>
         {onRemove && levels?.plans !== 'view' && r.origin?.kind === 'trainer' && <button className="tr-x" onClick={() => onRemove(r)} aria-label={t('Remove {0}', r.name)}><Icon name="xmark" /></button>}
       </div>)}
     </div>
-    {onAssign && <Button variant="primary" icon="plus" onClick={onAssign}>{levels?.plans === 'apply' ? t('Assign a routine') : t('Suggest a routine')}</Button>}
+    {onAssign && <Button variant="primary" icon="calendar" onClick={onAssign}>{levels?.plans === 'apply' ? t('Add workout to a day') : t('Suggest a routine')}</Button>}
   </>
 }
 
