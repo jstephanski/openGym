@@ -123,7 +123,7 @@ function MemberList({ list, overview, gym, reload, reloadGym, selected, setSelec
     setSelected(s => (s.includes(m.member.id) ? s.filter(x => x !== m.member.id) : [...s, m.member.id]))
   }
   const stop = () => { setSelecting(false); setSelected([]) }
-  const allSelectable = [...direct, ...gymExtra.filter(m => m.sharesWithLead)]
+  const allSelectable = [...direct, ...gymExtra.filter(m => m.sharesWithLead).map(m => ({ ...m, levels: m.levels || { plans: 'apply' } }))]
   const chosen = allSelectable.filter(m => selected.includes(m.member.id))
   const assign = () => openSheet(close => <AssignSheet members={chosen} close={close} done={() => { stop(); reload() }} />)
   const invite = () => openSheet(close => <InviteSheet overview={overview} close={close} />)
@@ -230,7 +230,8 @@ function Detail({ id, entry, onBack, reloadList }) {
     confirmText: t('Disconnect'), danger: true,
     onConfirm: () => dropMember(mine.id).then(() => { toast(t('Disconnected')); reloadList(); nav('/trainer', { replace: true }) }).catch(e => toast(trainerError(e))),
   })
-  return <TrainerMember d={d} onBack={onBack} more={more}
+  const safeD = d.plans || levels.plans === 'off' ? d : { ...d, plans: { routines: [], week: {} } }
+  return <TrainerMember d={safeD} onBack={onBack} more={more}
     onMore={older}
     onComment={levels.workouts !== 'off' && mine ? w => openSheet(close => <CommentSheet member={member} workout={w} close={close} done={load} />) : null}
     onAssign={writable('plans') && mine ? () => openSheet(close => <AssignSheet members={[asMember]} close={close} done={load} />) : null}
