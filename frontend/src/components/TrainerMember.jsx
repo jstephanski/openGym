@@ -210,7 +210,7 @@ function Plan({ d, onAssign, onRemove, onEditDay, onAssignDate, levels }) {
             {onAssignDate && <button type="button" onClick={() => onAssignDate(iso)} aria-label={t('Add workout to {0}', iso)}
               style={{ background: 'none', border: 'none', color: 'var(--acc)', cursor: 'pointer', padding: '0 2px', fontSize: 14, lineHeight: 1 }}>+</button>}
           </div>
-          {items.map(r => <button key={r.id} type="button" disabled={!onEditDay} onClick={() => onEditDay?.(r, iso)}
+          {items.map(r => <button key={r.id} type="button" disabled={!onEditDay} onClick={() => onEditDay?.(r, iso, p.routines)}
             title={r.name}
             style={{
               background: r.schedule?.repeat === false ? 'rgba(163, 230, 53, 0.22)' : 'rgba(255,255,255,0.1)',
@@ -250,7 +250,10 @@ function Plan({ d, onAssign, onRemove, onEditDay, onAssignDate, levels }) {
         {onRemove && levels?.plans !== 'view' && r.origin?.kind === 'trainer' && <button className="tr-x" onClick={() => onRemove(r)} aria-label={t('Remove {0}', r.name)}><Icon name="xmark" /></button>}
       </div>)}
     </div>
-    {onAssign && <Button variant="primary" icon="calendar" onClick={onAssign}>{levels?.plans === 'apply' ? t('Add workout to a day') : t('Suggest a routine')}</Button>}
+    {(onAssign || (onEditDay && levels?.plans === 'apply')) && <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+      {onAssign && <Button variant="primary" icon="calendar" onClick={onAssign}>{levels?.plans === 'apply' ? t('Add workout to a day') : t('Suggest a routine')}</Button>}
+      {onEditDay && levels?.plans === 'apply' && <Button variant="tinted" icon="plus" onClick={() => onEditDay(null, today, p.routines)}>{t('New Workout')}</Button>}
+    </div>}
   </>
 }
 
