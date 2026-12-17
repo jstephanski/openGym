@@ -30,9 +30,9 @@ export const OP_CATEGORY = {
   'workout.add': 'workouts', 'workout.edit': 'workouts',
   // Only the server makes these two, as part of assigning a routine (never from a request body):
   // the trainer's custom exercises the routine needs, and the routine put on a weekday.
-  'custom.put': 'plans', 'week.add': 'plans',
+  'custom.put': 'plans', 'exmedia.put': 'plans', 'week.add': 'plans',
 };
-const INTERNAL = new Set(['custom.put', 'week.add']);
+const INTERNAL = new Set(['custom.put', 'exmedia.put', 'week.add']);
 export const MAX_OPS = 20;
 
 const isMap = v => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -272,6 +272,17 @@ export function applyOps(S, ops, { by, t, rand = crypto.randomBytes } = {}) {
         rec.touched.push({ list: 'customEx', key: o.exercise.id });
         break;
       }
+      case 'exmedia.put': {
+        if (!isMap(S.exMedia)) S.exMedia = {};
+        const prev = isMap(S.exMedia[o.exId]) ? clone(S.exMedia[o.exId]) : null;
+        if (prev?.m?.hash === o.entry?.m?.hash) { rec.summary = { kind: o.op, id: o.exId, kept: true }; break; }
+        S.exMedia[o.exId] = { m: clone(o.entry.m), ...(o.entry.show ? { show: o.entry.show } : {}), _ts: t };
+        noteEdited(S, `exMedia.${o.exId}`, t);
+        rec.inverse.push({ list: 'exMedia', key: o.exId, value: prev });
+        rec.summary = { kind: o.op, id: o.exId };
+        rec.touched.push({ list: 'exMedia', key: o.exId });
+        break;
+      }
       case 'bodyweight.put': {
         const before = snapshot(S, 'bodyweight', o.d);
         rec.inverse.push({ list: 'bodyweight', key: o.d, value: before });
@@ -332,7 +343,7 @@ export function applyOps(S, ops, { by, t, rand = crypto.randomBytes } = {}) {
 export function fingerprintOf(S, touched) {
   const out = {};
   for (const { list: l, key } of touched) {
-    const v = l === 'week' ? (isMap(S.week) ? S.week[key] ?? null : null) : snapshot(S, l, key);
+    const v = l === 'week' ? (isMap(S.week) ? S.week[key] ?? null : null) : l === 'exMedia' ? (isMap(S.exMedia) ? S.exMedia[key] ?? null : null) : snapshot(S, l, key);
     const plain = v && typeof v === 'object' && !Array.isArray(v) ? (({ _ts, _f, _u, t, ...rest }) => rest)(v) : v;
     out[`${l}|${key}`] = crypto.createHash('sha256').update(JSON.stringify(plain ?? null)).digest('base64url').slice(0, 16);
   }
@@ -343,7 +354,11 @@ export function fingerprintOf(S, touched) {
 export function applyRestores(S, restores, { t }) {
   for (const r of [...restores].reverse()) {
     if (r.list === 'week') setWeek(S, r.key, r.value, t);
-    else if (r.list in LIST_KEY) putEntry(S, r.list, r.key, r.value, t);
+    else if (r.list === 'exMedia') {
+      if (!isMap(S.exMedia)) S.exMedia = {};
+      if (r.value == null) delete S.exMedia[r.key]; else S.exMedia[r.key] = r.value;
+      noteEdited(S, `exMedia.${r.key}`, t);
+    } else if (r.list in LIST_KEY) putEntry(S, r.list, r.key, r.value, t);
   }
 }
 
