@@ -222,6 +222,7 @@ const isOwner = user => !!user && isAdmin(user) && user.id === ownerId();
 // Studios, roles and grants (org.json), each member's sharing log (share/<uid>.json), and the one
 // check every trainer, gym and library route asks (permissions.js).
 const org = createOrgStore({ file: path.join(DATA, 'org.json'), leadMode: TRAINERS_LEAD_ACCESS });
+for (const u of db.users) { if (!u.disabled) try { org.enrollUserToDefaultGym(u.id); } catch (e) { console.error('auto-enroll', e); } }
 const shareLog = createShareLog({ dir: path.join(DATA, 'share'), keepDays: Math.max(0, +(process.env.SHARE_LOG_DAYS || 365) || 0) });
 const perms = createPermissions({
   org, userById: id => db.users.find(u => u.id === id) || null, isAdmin, isOwner,
@@ -1746,6 +1747,7 @@ const passwordRoutes = {
     claimFirstAdmin(req, user);
     db.users.push(user);
     saveDb();
+    try { org.enrollUserToDefaultGym(user.id); } catch (e) { console.error('auto-enroll', e); }
     audit(req, 'auth.register.ok', { user, msg: inv ? inv.code + ' · password' : 'password' });
     json(res, 200, { user: publicUser(user) }, { 'Set-Cookie': sessionCookie(user) });
   },
@@ -2747,6 +2749,7 @@ const routes = {
       created: user.created, lastUsed: user.created
     });
     saveDb();
+    try { org.enrollUserToDefaultGym(user.id); } catch (e) { console.error('auto-enroll', e); }
     audit(req, 'auth.register.ok', { user, msg: invite ? invite.code : null });
     json(res, 200, { user: publicUser(user) }, { 'Set-Cookie': sessionCookie(user) });
   },
