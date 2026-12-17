@@ -62,8 +62,13 @@ export function createOrgStore({ file, now = Date.now, leadMode = 'row' } = {}) 
     if (!lg) continue;
     for (const st of org.staff) {
       if (st.until || st.gymId !== m.gymId || st.role !== 'lead') continue;
-      if (org.grants.some(g => g.memberId === m.userId && g.kind === 'trainer' && g.granteeId === st.userId && g.status !== 'ended')) continue;
-      const ts = Object.fromEntries(Object.keys(lg.scopes || {}).map(k => [k, lg.scopes[k] === 'off' ? 'off' : 'apply']));
+      const cats = ['bodyweight', 'measurements', 'metrics', 'notes', 'nutrition', 'photos', 'plans', 'workouts'];
+      const ts = Object.fromEntries(cats.map(k => [k, lg.scopes?.[k] === 'off' ? 'off' : 'apply']));
+      const ex = org.grants.find(g => g.memberId === m.userId && g.kind === 'trainer' && g.granteeId === st.userId && g.status !== 'ended');
+      if (ex) {
+        if (!Object.values(ex.scopes || {}).some(v => v && v !== 'off')) { ex.scopes = ts; ex.updated = now(); backfilled = true; }
+        continue;
+      }
       org.grants.push({ id: id('gr_'), memberId: m.userId, kind: 'trainer', granteeId: st.userId, gymId: m.gymId, scopes: ts, status: 'active', created: now(), updated: now() });
       backfilled = true;
     }
@@ -229,7 +234,8 @@ export function createOrgStore({ file, now = Date.now, leadMode = 'row' } = {}) 
           const hasTr = o.grants.some(g => g.memberId === memberId && g.kind === 'trainer' && g.granteeId === st.userId && g.status !== 'ended');
           if (hasTr) continue;
           const srcScopes = (lead || open)?.scopes || {};
-          const ts = Object.fromEntries(Object.keys(srcScopes).map(k => [k, srcScopes[k] === 'off' ? 'off' : 'apply']));
+          const cats = ['bodyweight', 'measurements', 'metrics', 'notes', 'nutrition', 'photos', 'plans', 'workouts'];
+          const ts = Object.fromEntries(cats.map(k => [k, srcScopes[k] === 'off' ? 'off' : 'apply']));
           o.grants.push({ id: id('gr_'), memberId, kind: 'trainer', granteeId: st.userId, gymId: code.gymId, scopes: ts, status: 'active', created: now(), updated: now() });
         }
         return { gymId: code.gymId, lead };
