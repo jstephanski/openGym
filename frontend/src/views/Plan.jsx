@@ -219,6 +219,9 @@ function newRoutine(update, nav) {
 
 function Schedule({ S, update, nav, mode }) {
   const [editLoop, setEditLoop] = useState(false)
+  const [month, setMonth] = useState(() => todayISO().slice(0, 7))
+  const [dragInfo, setDragInfo] = useState(null)
+  const [dragOverIso, setDragOverIso] = useState(null)
   /* The rotation editor. What it shows is the live pass when there is one, otherwise the saved
      sequence — S.rotation is only a definition, so the pass is the truth whenever it exists.
      Every edit writes straight through saveRotation: an edit IS the save (and, for a queue
@@ -301,6 +304,95 @@ function Schedule({ S, update, nav, mode }) {
   const todayDow = new Date().getDay()
   const routineOf = id => S.routines.find(x => x.id === id)
   const dayRoutines = d => [].concat(S.week[d] || []).map(routineOf).filter(Boolean)
+
+  const routinesForDate = (state, iso) => {
+    if (state.dayPlan?.[iso] === 'rest') return []
+    const picked = dayPick(state, iso)
+    if (picked.length) return picked.map(id => state.routines.find(x => x.id === id)).filter(Boolean)
+    const wd = new Date(iso + 'T12:00:00').getDay()
+    return [].concat(state.week?.[wd] || []).map(id => state.routines.find(x => x.id === id)).filter(r => {
+      if (!r) return false
+      if (r.schedule) {
+        if (r.schedule.repeat === false) return r.schedule.date === iso
+        if (r.schedule.date && iso < r.schedule.date) return false
+        if (r.schedule.until && iso > r.schedule.until) return false
+      }
+      return true
+    })
+  }
+
+  const moveWorkoutDate = (routineId, fromIso, toIso) => {
+    if (!routineId || !fromIso || !toIso || fromIso === toIso) return
+    update(s => {
+      const fromIds = routinesForDate(s, fromIso).map(r => r.id).filter(id => id !== routineId)
+      setDayPick(s, fromIso, fromIds.length ? fromIds : 'rest')
+      const toIds = routinesForDate(s, toIso).map(r => r.id)
+      setDayPick(s, toIso, [...toIds, routineId])
+    })
+    useUI.getState().toast(t('Moved “{0}” to {1}', routineOf(routineId)?.name || t('Workout'), fmtDate(toIso, true)))
+  }
+
+  const openDateMenu = iso => {
+    const isOverridden = S.dayPlan?.[iso] != null
+    menuSheet({
+      title: fmtDate(iso, true),
+      items: [
+        {
+          icon: 'plus',
+          label: t('New Workout'),
+          onClick: () => {
+            const r = { id: uid(), name: t('New workout'), emoji: DEFAULT_GLYPH, ex: [] }
+            update(s => {
+              s.routines.push(r)
+              const cur = routinesForDate(s, iso).map(x => x.id)
+              setDayPick(s, iso, [...cur, r.id])
+            })
+            nav('/plan/r/' + r.id)
+          },
+        },
+        ...S.routines.map(r => ({
+          icon: glyphOf(r.emoji),
+          label: r.name,
+          sub: exCount(r.ex.length),
+          onClick: () => update(s => {
+            const cur = routinesForDate(s, iso).map(x => x.id)
+            setDayPick(s, iso, [...cur, r.id])
+          }),
+        })),
+        {
+          icon: 'moon',
+          label: t('Rest day'),
+          onClick: () => update(s => { setDayPick(s, iso, 'rest') }),
+        },
+        ...(isOverridden ? [{
+          icon: 'reset',
+          label: t('Reset to weekly default'),
+          onClick: () => update(s => { setDayPick(s, iso, null) }),
+        }] : []),
+      ],
+    })
+  }
+
+  const shiftMonth = delta => {
+    const [y, m] = month.split('-').map(Number)
+    const d = new Date(y, m - 1 + delta, 1)
+    setMonth(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`)
+  }
+
+  const [mYear, mNum] = month.split('-').map(Number)
+  const firstOfMonth = new Date(mYear, mNum - 1, 1)
+  const monthLabel = firstOfMonth.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })
+  const daysInMonth = new Date(mYear, mNum, 0).getDate()
+  const calOrder = weekOrder(ws)
+  const startOffset = calOrder.indexOf(firstOfMonth.getDay())
+  const today = todayISO()
+  const calCells = []
+  for (let i = 0; i < startOffset; i++) calCells.push(null)
+  for (let day = 1; day <= daysInMonth; day++) {
+    calCells.push({ day, iso: `${month}-${String(day).padStart(2, '0')}` })
+  }
+  while (calCells.length % 7 !== 0) calCells.push(null)
+
   // One weekday: what is on it at a glance, and a tap to change it (dayAssignSheet picks one
   // routine, several for a combined day, or a rest day).
   const dayRow = (d, rs = dayRoutines(d)) => {
@@ -356,7 +448,135 @@ function Schedule({ S, update, nav, mode }) {
     </div>}
 
     {mode === 'week' ? <>
-      <h4 className="sec">{t('This week')}</h4>
+      <div className="card plan-calendar" style={{ padding: 12, marginTop: 12 }}>
+        <div className="row between" style={{ alignItems: 'center', marginBottom: 10, gap: 8 }}>
+          <h4 className="sec" style={{ margin: 0 }}>{monthLabel}</h4>
+          <div className="row" style={{ gap: 4, alignItems: 'center' }}>
+            <Button size="sm" variant="tinted" aria-label={t('Previous month')} onClick={() => shiftMonth(-1)}>&lt;</Button>
+            <Button size="sm" variant="plain" onClick={() => setMonth(today.slice(0, 7))}>{t('Today')}</Button>
+            <Button size="sm" variant="tinted" aria-label={t('Next month')} onClick={() => shiftMonth(1)}>&gt;</Button>
+          </div>
+        </div>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, minmax(0, 1fr))', gap: 4, marginBottom: 4 }}>
+          {calOrder.map(d => (
+            <div key={d} className="small dim" style={{ textAlign: 'center', fontWeight: 600, fontSize: 11, padding: '2px 0' }}>
+              {t(DAYS[d])}
+            </div>
+          ))}
+        </div>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, minmax(0, 1fr))', gap: 4 }}>
+          {calCells.map((cell, idx) => {
+            if (!cell) return <div key={'empty-' + idx} style={{ minHeight: 68 }} />
+            const { day, iso } = cell
+            const isToday = iso === today
+            const isOver = dragOverIso === iso
+            const isRest = S.dayPlan?.[iso] === 'rest'
+            const dayList = routinesForDate(S, iso)
+            return (
+              <div
+                key={iso}
+                data-iso={iso}
+                onDragOver={ev => { ev.preventDefault(); if (dragOverIso !== iso) setDragOverIso(iso) }}
+                onDragLeave={() => { if (dragOverIso === iso) setDragOverIso(null) }}
+                onDrop={ev => {
+                  ev.preventDefault()
+                  setDragOverIso(null)
+                  let info = dragInfo
+                  if (!info) {
+                    try { info = JSON.parse(ev.dataTransfer.getData('text/plain')) } catch {}
+                  }
+                  if (info) moveWorkoutDate(info.routineId, info.fromIso, iso)
+                  setDragInfo(null)
+                }}
+                style={{
+                  minHeight: 72,
+                  minWidth: 0,
+                  padding: 4,
+                  borderRadius: 8,
+                  border: isOver
+                    ? '1.5px solid var(--acc, #2563eb)'
+                    : isToday
+                      ? '1.5px solid var(--acc, #2563eb)'
+                      : '1px solid var(--sep, rgba(128,128,128,0.22))',
+                  background: isOver
+                    ? 'color-mix(in srgb, var(--acc, #2563eb) 14%, transparent)'
+                    : isToday
+                      ? 'color-mix(in srgb, var(--acc, #2563eb) 6%, transparent)'
+                      : 'var(--bg2, transparent)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 3,
+                }}
+              >
+                <div className="row between" style={{ alignItems: 'center', gap: 2 }}>
+                  <span style={{ fontSize: 12, fontWeight: isToday ? 700 : 600, color: isToday ? 'var(--acc, #2563eb)' : undefined }}>
+                    {day}
+                  </span>
+                  <button
+                    type="button"
+                    aria-label={t('Edit {0}', fmtDate(iso, true))}
+                    title={t('Edit day')}
+                    onClick={ev => { ev.stopPropagation(); openDateMenu(iso) }}
+                    style={{
+                      border: 'none',
+                      background: 'transparent',
+                      color: 'var(--dim, inherit)',
+                      cursor: 'pointer',
+                      padding: '0 3px',
+                      fontSize: 13,
+                      lineHeight: 1,
+                      borderRadius: 4,
+                    }}
+                  >+</button>
+                </div>
+                {isRest && !dayList.length && (
+                  <div className="small dim" style={{ fontSize: 10, opacity: 0.7 }}>{t('Rest')}</div>
+                )}
+                {dayList.map((r, rIdx) => (
+                  <button
+                    key={r.id + '-' + rIdx}
+                    type="button"
+                    draggable
+                    title={r.name}
+                    onDragStart={ev => {
+                      const payload = { routineId: r.id, fromIso: iso }
+                      setDragInfo(payload)
+                      try {
+                        ev.dataTransfer.effectAllowed = 'move'
+                        ev.dataTransfer.setData('text/plain', JSON.stringify(payload))
+                      } catch {}
+                    }}
+                    onDragEnd={() => { setDragInfo(null); setDragOverIso(null) }}
+                    onClick={ev => { ev.stopPropagation(); nav('/plan/r/' + r.id) }}
+                    style={{
+                      width: '100%',
+                      border: 'none',
+                      borderRadius: 5,
+                      padding: '2px 4px',
+                      fontSize: 11,
+                      lineHeight: 1.25,
+                      textAlign: 'left',
+                      cursor: 'grab',
+                      background: 'color-mix(in srgb, var(--acc, #2563eb) 14%, transparent)',
+                      color: 'inherit',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 3,
+                      overflow: 'hidden',
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    <Icon name={glyphOf(r.emoji)} />
+                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{r.name}</span>
+                  </button>
+                ))}
+              </div>
+            )
+          })}
+        </div>
+      </div>
+
+      <h4 className="sec">{t('Weekly defaults')}</h4>
       <div className="list plan-week" data-tour="plan-week">{weekOrder(ws).map(d => dayRow(d))}</div>
       <p className="sect-f">{t('Want two routines on one day? Tap the day and pick both.')}</p>
     </> : <div className="rotation">
