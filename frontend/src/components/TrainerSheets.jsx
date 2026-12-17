@@ -13,6 +13,7 @@ import { CATALOGUE, searchExercises } from '../lib/exercises.ts'
 import { Section, Row, SelectRow, Button, TextArea, TextField, NumberField, SearchField, Check } from './ui.jsx'
 import DateField from './DateField.jsx'
 import Icon from './Icon.jsx'
+import { ExercisePicker } from '../sheets.jsx'
 
 async function copyText(s, toast) {
   try { await navigator.clipboard.writeText(s); toast(t('Copied')) } catch { toast(s) }
@@ -319,32 +320,15 @@ export function MeasureSheet({ member, level, close, done }) {
 
 export function DayWorkoutSheet({ member, routine, date, customEx = [], close, done }) {
   const toast = useUI(s => s.toast)
+  const ownCustomEx = useStore(s => s.S?.customEx) || []
   const [name, setName] = useState(routine.name || '')
   const [ex, setEx] = useState(() => (routine.ex || []).map(e => ({ ...e })))
-  const [newName, setNewName] = useState('')
-  const [newSets, setNewSets] = useState('3')
-  const [newReps, setNewReps] = useState('12')
+  const [picking, setPicking] = useState(false)
   const [busy, setBusy] = useState(false)
 
-  const exLabel = e => customEx.find(c => String(c.id) === String(e.id))?.name || e.name || exName(e.id, customEx) || String(e.id)
+  const exLabel = e => customEx.find(c => String(c.id) === String(e.id))?.name || ownCustomEx.find(c => String(c.id) === String(e.id))?.name || e.name || exName(e.id, customEx) || exName(e.id, ownCustomEx) || String(e.id)
   const updateEx = (i, patch) => setEx(xs => xs.map((x, idx) => (idx === i ? { ...x, ...patch } : x)))
   const removeEx = i => setEx(xs => xs.filter((_, idx) => idx !== i))
-  const addEx = () => {
-    const nm = newName.trim()
-    if (!nm) return
-    const setsNum = +newSets || 1
-    const repsVal = newReps.trim()
-    setEx(xs => [...xs, {
-      id: 'cx_' + Math.random().toString(36).slice(2, 10),
-      name: nm,
-      sets: setsNum,
-      reps: repsVal === '' ? 12 : (isNaN(+repsVal) ? repsVal : +repsVal),
-      _isNewCustom: true,
-    }])
-    setNewName('')
-    setNewSets('3')
-    setNewReps('12')
-  }
 
   const save = () => {
     if (!ex.length) return
@@ -381,6 +365,17 @@ export function DayWorkoutSheet({ member, routine, date, customEx = [], close, d
       .catch(e => { setBusy(false); toast(trainerError(e)) })
   }
 
+  if (picking) {
+    return <ExercisePicker
+      title={t('Add exercise')}
+      onPick={ex => {
+        setEx(list => [...list, { id: ex.id, name: ex.name || ex.n || String(ex.id), sets: 3, reps: 12 }])
+        setPicking(false)
+      }}
+      close={() => setPicking(false)}
+    />
+  }
+
   return <>
     <h3>{t('Edit workout · {0}', date)}</h3>
     <label style={{ display: 'block', marginBottom: 4 }} className="muted small">{t('Workout name')}</label>
@@ -409,23 +404,8 @@ export function DayWorkoutSheet({ member, routine, date, customEx = [], close, d
         <TextField aria-label={t('Note')} value={e.note ?? ''} onChange={ev => updateEx(i, { note: ev.target.value })} />
       </div>)}
     </div>
-    <div className="tr-card" style={{ padding: 10, marginTop: 10 }}>
-      <div className="tr-card-t">{t('Add exercise')}</div>
-      <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr 1fr auto', gap: 6, alignItems: 'end' }}>
-        <div>
-          <div className="muted small" style={{ marginBottom: 2 }}>{t('Exercise')}</div>
-          <TextField aria-label={t('Exercise')} value={newName} onChange={e => setNewName(e.target.value)} placeholder={t('Name')} />
-        </div>
-        <div>
-          <div className="muted small" style={{ marginBottom: 2 }}>{t('Sets')}</div>
-          <TextField aria-label={t('New sets')} value={newSets} onChange={e => setNewSets(e.target.value)} />
-        </div>
-        <div>
-          <div className="muted small" style={{ marginBottom: 2 }}>{t('Reps')}</div>
-          <TextField aria-label={t('New reps')} value={newReps} onChange={e => setNewReps(e.target.value)} />
-        </div>
-        <Button size="sm" variant="tinted" disabled={!newName.trim()} onClick={addEx}>{t('Add')}</Button>
-      </div>
+    <div style={{ margin: '10px 0 14px' }}>
+      <Button size="sm" variant="tinted" icon="plus" onClick={() => setPicking(true)}>{t('Add exercise')}</Button>
     </div>
     <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
       <Button variant="primary" disabled={busy || !ex.length} onClick={save}>{t('Save for {0} only', date)}</Button>
