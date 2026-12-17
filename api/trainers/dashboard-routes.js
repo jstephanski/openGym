@@ -228,10 +228,21 @@ export function dashboardRoutes({ json, readBody, userById, audit, org, perms, l
       const own = state.read(user.id) || {};
       const src = (Array.isArray(own.routines) ? own.routines : []).find(r => r && String(r.id) === String(body.routineId));
       if (!src) return json(res, 404, { error: 'no such routine of yours', code: 'no-routine' });
-      const day = body.day == null || body.day === '' ? null : Number(body.day);
+      const dateStr = typeof body.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(body.date.trim()) ? body.date.trim() : null;
+      const untilStr = typeof body.until === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(body.until.trim()) ? body.until.trim() : null;
+      const repeat = body.repeat === undefined ? true : Boolean(body.repeat);
+      let day = body.day == null || body.day === '' ? null : Number(body.day);
+      if (day == null && dateStr) day = new Date(dateStr + 'T12:00:00Z').getUTCDay();
       if (day != null && !(Number.isInteger(day) && day >= 0 && day <= 6)) return json(res, 400, { error: 'day is 0 (Sunday) to 6', code: 'day' });
       let routine;
       try { routine = routineCopy(src); } catch (e) { if (opFail(res, e)) return; throw e; }
+      if (dateStr || !repeat || untilStr) {
+        routine.schedule = {
+          date: dateStr,
+          repeat,
+          until: repeat ? untilStr : (dateStr || untilStr),
+        };
+      }
       const need = new Set(routine.ex.map(e => String(e.id)));
       const customs = (Array.isArray(own.customEx) ? own.customEx : []).filter(c => c && need.has(String(c.id))).map(customCopy);
       const origin_ = originFor({ kind: 'trainer', id: user.id, sourceId: String(src.id), version: Number.isFinite(src._ts) ? 1 : undefined, by: user.name, server: origin });
