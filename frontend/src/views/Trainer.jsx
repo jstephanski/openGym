@@ -123,7 +123,8 @@ function MemberList({ list, overview, gym, reload, reloadGym, selected, setSelec
     setSelected(s => (s.includes(m.member.id) ? s.filter(x => x !== m.member.id) : [...s, m.member.id]))
   }
   const stop = () => { setSelecting(false); setSelected([]) }
-  const chosen = direct.filter(m => selected.includes(m.member.id))
+  const allSelectable = [...direct, ...gymExtra.filter(m => m.sharesWithLead)]
+  const chosen = allSelectable.filter(m => selected.includes(m.member.id))
   const assign = () => openSheet(close => <AssignSheet members={chosen} close={close} done={() => { stop(); reload() }} />)
   const invite = () => openSheet(close => <InviteSheet overview={overview} close={close} />)
   const addTrainer = () => setGymTrainer(gym.gym.id, add.trim(), true).then(r => { toast(t('{0} trains here now', r.trainer.name)); setAdd(''); reloadGym() }).catch(e => toast(trainerError(e)))
@@ -143,9 +144,8 @@ function MemberList({ list, overview, gym, reload, reloadGym, selected, setSelec
     <div className="hdr">
       <div><h1>{title}</h1><div className="sub">{sub}</div></div>
       <div className="hdr-actions">
-        {direct.length > 0 && <Button size="sm" variant="plain" onClick={selecting ? stop : () => setSelecting(true)}>{selecting ? t('Done') : t('Select')}</Button>}
-        <button className="iconbtn" onClick={invite} aria-label={t('Connect a member')} title={t('Trainer connect code')}><Icon name="qr" /></button>
-        {gym && <button className="iconbtn" onClick={() => openSheet(close => <GymCodeSheet gym={gym.gym} close={close} />)} aria-label={t('Gym join code')} title={t('Gym join code')}><Icon name="personCircle" /></button>}
+        {totalCount > 0 && <Button size="sm" variant="plain" onClick={selecting ? stop : () => setSelecting(true)}>{selecting ? t('Done') : t('Select')}</Button>}
+        <button className="iconbtn" onClick={gym ? () => openSheet(close => <GymCodeSheet gym={gym.gym} close={close} />) : invite} aria-label={gym ? t('Gym join code') : t('Connect a member')}><Icon name="qr" /></button>
       </div>
     </div>
     <Requests overview={overview} reload={reload} />
@@ -171,7 +171,8 @@ function MemberList({ list, overview, gym, reload, reloadGym, selected, setSelec
       {shown.map(m => <MemberRow key={m.grantId} m={m} today={today} selecting={selecting} picked={selected.includes(m.member.id)} showGym={mixed}
         onPick={pick} onOpen={openMember} current={currentId === m.member.id} />)}
       {filter === 'all' && gymExtra.map(m => <div key={m.member.id} className={'tr-row' + (currentId === m.member.id ? ' cur' : '')}>
-        <button className="tr-row-b" disabled={!m.sharesWithLead} onClick={() => openMember({ member: m.member })}
+        {selecting && m.sharesWithLead && <Check checked={selected.includes(m.member.id)} onChange={() => pick(m)} label={t('Select {0}', m.member.name)} />}
+        <button className="tr-row-b" disabled={!m.sharesWithLead} onClick={() => (selecting ? pick(m) : openMember({ member: m.member }))}
           aria-current={currentId === m.member.id ? 'true' : undefined}>
           <Avatar id={m.member.id} name={m.member.name} />
           <span className="tr-row-m">
@@ -179,7 +180,7 @@ function MemberList({ list, overview, gym, reload, reloadGym, selected, setSelec
             <span className="tr-row-s">{[m.trainers.map(x => x.name).join(', ') || t('No trainer'), m.sharesWithLead ? metaLine(m.summary, today) : t('Shares nothing with you')].join(' · ')}</span>
             {(m.summary?.flags || []).length > 0 && <span className="tr-flags">{m.summary.flags.map(f => <FlagPill key={f.kind} f={f} />)}</span>}
           </span>
-          {m.sharesWithLead && <Icon name="chevronRight" className="tr-row-c" />}
+          {m.sharesWithLead && !selecting && <Icon name="chevronRight" className="tr-row-c" />}
         </button>
       </div>)}
     </div>
@@ -214,7 +215,7 @@ function Detail({ id, entry, onBack, reloadList }) {
   if (err) return <div className="tr-detail"><p className="tr-empty" role="alert">{err}</p>{onBack && <Button onClick={onBack}>{t('Back')}</Button>}</div>
   if (!d) return <div className="tr-detail"><p className="muted small tr-pad">{t('Loading…')}</p></div>
   const member = d.member
-  const mine = (d.grants || []).find(g => g.kind === 'trainer')
+  const mine = (d.grants || []).find(g => g.kind === 'trainer' || g.kind === 'lead')
   const levels = d.levels || {}
   const asMember = { member, levels }
   const writable = c => levels[c] === 'suggest' || levels[c] === 'apply'
@@ -238,7 +239,7 @@ function Detail({ id, entry, onBack, reloadList }) {
     onLog={writable('workouts') && mine ? () => openSheet(close => <WorkoutAddSheet member={member} recent={recentIds(d)} customEx={d.customEx} unit={d.unit} level={levels.workouts} close={close} done={load} />) : null}
     onMeasure={writable('measurements') && mine ? () => openSheet(close => <MeasureSheet member={member} level={levels.measurements} close={close} done={load} />) : null}
     onRemoveRoutine={writable('plans') && mine ? removeRoutine : null}
-    onDisconnect={mine ? disconnect : null} />
+    onDisconnect={mine?.kind === 'trainer' ? disconnect : null} />
 }
 
 export default function TrainerPage() {
