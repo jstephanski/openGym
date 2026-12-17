@@ -3,9 +3,8 @@
 // train someone or lead a gym (config.trainers.roles); every number on it is a projection the
 // server built from what each member chose to share, and it lives in this screen's memory only.
 //
-//   /trainer            the list (and on a wide screen, the detail beside it)
+//   /trainer            the unified list (and on a wide screen, the detail beside it)
 //   /trainer/m/:id      one member
-//   /trainer?gym=<id>   the gym lead's view of that gym
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Navigate, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { useStore } from '../store/useStore.js'
@@ -101,105 +100,79 @@ function Requests({ overview, reload }) {
   </Section>
 }
 
-function MemberList({ list, overview, reload, selected, setSelected, openMember, currentId, loading }) {
+// Unified athlete list: combines direct trainer members and gym members in one place.
+function MemberList({ list, overview, gym, reload, reloadGym, selected, setSelected, openMember, currentId, loading }) {
+  const toast = useUI(s => s.toast)
   const openSheet = useUI(s => s.openSheet)
   const [query, setQuery] = useState('')
   const [sort, setSort] = useState('attention')
   const [filter, setFilter] = useState('all')
   const [selecting, setSelecting] = useState(false)
-  const today = list?.today || todayISO()
-  const shown = useMemo(() => sortMembers(list?.members || [], sort, query, filter), [list, sort, query, filter])
+  const [add, setAdd] = useState('')
+  const today = list?.today || gym?.today || todayISO()
+  const direct = list?.members || []
+  const connectedIds = useMemo(() => new Set(direct.map(m => m.member.id)), [direct])
+  const gymExtra = useMemo(() => {
+    const gm = gym?.members || []
+    const q = query.trim().toLowerCase()
+    return gm.filter(m => !connectedIds.has(m.member.id) && (!q || m.member.name.toLowerCase().includes(q)))
+  }, [gym, connectedIds, query])
+  const shown = useMemo(() => sortMembers(direct, sort, query, filter), [direct, sort, query, filter])
   const pick = (m, enter) => {
     if (enter && !selecting) setSelecting(true)
     setSelected(s => (s.includes(m.member.id) ? s.filter(x => x !== m.member.id) : [...s, m.member.id]))
   }
   const stop = () => { setSelecting(false); setSelected([]) }
-  const chosen = (list?.members || []).filter(m => selected.includes(m.member.id))
+  const chosen = direct.filter(m => selected.includes(m.member.id))
   const assign = () => openSheet(close => <AssignSheet members={chosen} close={close} done={() => { stop(); reload() }} />)
   const invite = () => openSheet(close => <InviteSheet overview={overview} close={close} />)
-  const n = list?.members?.length || 0
-  const mixed = new Set((list?.members || []).map(m => m.gym?.id || '')).size > 1
+  const addTrainer = () => setGymTrainer(gym.gym.id, add.trim(), true).then(r => { toast(t('{0} trains here now', r.trainer.name)); setAdd(''); reloadGym() }).catch(e => toast(trainerError(e)))
+  const remove = tr => confirmSheet({
+    title: t('Take {0} off {1}?', tr.name, gym.gym.name),
+    message: t('Their members here pause at once and get 30 days to keep training with them privately.'),
+    confirmText: t('Remove'), danger: true,
+    onConfirm: () => setGymTrainer(gym.gym.id, tr.id, false).then(() => { toast(t('Done')); reloadGym() }).catch(e => toast(trainerError(e))),
+  })
+  const totalCount = direct.length + gymExtra.length
+  const mixed = new Set(direct.map(m => m.gym?.id || '')).size > 1
+  const title = gym?.gym?.name || t('Trainer')
+  const sub = totalCount
+    ? (gym ? t('{0} athletes · {1} connected', totalCount, direct.length) : t('{0} people trust you with their training', totalCount))
+    : t('Nobody connected yet')
   return <div className="tr-list">
     <div className="hdr">
-      <div><h1>{t('Trainer')}</h1><div className="sub">{n ? t('{0} people trust you with their training', n) : t('Nobody connected yet')}</div></div>
+      <div><h1>{title}</h1><div className="sub">{sub}</div></div>
       <div className="hdr-actions">
-        {n > 0 && <Button size="sm" variant="plain" onClick={selecting ? stop : () => setSelecting(true)}>{selecting ? t('Done') : t('Select')}</Button>}
-        <button className="iconbtn" onClick={invite} aria-label={t('Connect a member')}><Icon name="qr" /></button>
+        {direct.length > 0 && <Button size="sm" variant="plain" onClick={selecting ? stop : () => setSelecting(true)}>{selecting ? t('Done') : t('Select')}</Button>}
+        <button className="iconbtn" onClick={invite} aria-label={t('Connect a member')} title={t('Trainer connect code')}><Icon name="qr" /></button>
+        {gym && <button className="iconbtn" onClick={() => openSheet(close => <GymCodeSheet gym={gym.gym} close={close} />)} aria-label={t('Gym join code')} title={t('Gym join code')}><Icon name="personCircle" /></button>}
       </div>
     </div>
     <Requests overview={overview} reload={reload} />
-    {n > 0 && <>
+    {totalCount > 0 && <>
       <SearchField value={query} onChange={setQuery} onClear={() => setQuery('')} placeholder={t('Search members')} aria-label={t('Search members')} />
-      <div className="tr-controls">
+      {direct.length > 0 && <div className="tr-controls">
         <div className="tr-chips" role="group" aria-label={t('Filter')}>
           {[{ value: 'all', label: t('All') }, { value: 'attention', label: t('Needs you') }, { value: 'pr', label: t('PRs') }, { value: 'inactive', label: t('Quiet') }].map(o =>
             <button key={o.value} className={'chip nocap' + (filter === o.value ? ' on' : '')} aria-pressed={filter === o.value} onClick={() => setFilter(o.value)}>{o.label}</button>)}
         </div>
         <button className="iconbtn tr-sort" aria-label={t('Sort: {0}', SORTS().find(o => o.value === sort)?.label)} aria-haspopup="dialog"
           onClick={() => openSelectSheet({ title: t('Sort'), value: sort, options: SORTS(), onChange: setSort })}><Icon name="chevronsUpDown" /></button>
-      </div>
+      </div>}
     </>}
     {loading && !list && <p className="muted small tr-pad">{t('Loading…')}</p>}
-    {list && !n && <div className="tr-hello">
+    {list && !totalCount && <div className="tr-hello">
       <Icon name="qr" />
       <p>{t('Make a code, they scan it, they choose what you see. That is the whole handshake.')}</p>
       <Button variant="primary" onClick={invite}>{t('Connect a member')}</Button>
     </div>}
-    {n > 0 && !shown.length && <p className="tr-empty">{t('Nobody here with that. Try another filter.')}</p>}
+    {totalCount > 0 && !shown.length && !gymExtra.length && <p className="tr-empty">{t('Nobody here with that. Try another filter.')}</p>}
     <div className="tr-rows">
       {shown.map(m => <MemberRow key={m.grantId} m={m} today={today} selecting={selecting} picked={selected.includes(m.member.id)} showGym={mixed}
         onPick={pick} onOpen={openMember} current={currentId === m.member.id} />)}
-    </div>
-    {selecting && <div className="tr-bulk" role="toolbar" aria-label={t('Selected members')}>
-      <span>{t('{0} selected', chosen.length)}</span>
-      <Button variant="primary" size="sm" icon="dumbbell" disabled={!chosen.length} onClick={assign}>{t('Assign a routine')}</Button>
-    </div>}
-  </div>
-}
-
-// The gym lead's view: the gym's trainers and every member who joined, with what each lets the lead see.
-function GymView({ gymId, openMember }) {
-  const toast = useUI(s => s.toast)
-  const openSheet = useUI(s => s.openSheet)
-  const [g, setG] = useState(null)
-  const [who, setWho] = useState('')
-  const [trainer, setTrainer] = useState('all')
-  const [add, setAdd] = useState('')
-  const load = () => getGym(gymId).then(setG).catch(e => toast(trainerError(e)))
-  useEffect(() => { setG(null); load() }, [gymId])
-  if (!g) return <p className="muted small tr-pad">{t('Loading…')}</p>
-  const today = g.today || todayISO()
-  const members = g.members.filter(m => (trainer === 'all' || (trainer === 'none' ? !m.trainers.length : m.trainers.some(x => x.id === trainer)))
-    && (!who.trim() || m.member.name.toLowerCase().includes(who.trim().toLowerCase())))
-  const addTrainer = () => setGymTrainer(gymId, add.trim(), true).then(r => { toast(t('{0} trains here now', r.trainer.name)); setAdd(''); load() }).catch(e => toast(trainerError(e)))
-  const remove = tr => confirmSheet({
-    title: t('Take {0} off {1}?', tr.name, g.gym.name),
-    message: t('Their members here pause at once and get 30 days to keep training with them privately.'),
-    confirmText: t('Remove'), danger: true,
-    onConfirm: () => setGymTrainer(gymId, tr.id, false).then(() => { toast(t('Done')); load() }).catch(e => toast(trainerError(e))),
-  })
-  return <div className="tr-list">
-    <div className="hdr">
-      <div><h1>{g.gym.name}</h1><div className="sub">{t('Members: {0} · Trainers: {1}', g.members.length, g.trainers.length)}</div></div>
-      <div className="hdr-actions"><button className="iconbtn" onClick={() => openSheet(close => <GymCodeSheet gym={g.gym} close={close} />)} aria-label={t('Gym join code')}><Icon name="qr" /></button></div>
-    </div>
-    <Section title={t('Trainers')} footer={t('Add a trainer by the account id from their Settings. Members still decide what each trainer sees.')}>
-      {g.trainers.map(tr => <Row key={tr.id} icon="personCircle" iconTint="var(--acc)" title={tr.name} subtitle={t('Members: {0}', tr.members)}>
-        <Button size="xs" variant="plain" className="tr-danger" onClick={() => remove(tr)}>{t('Remove')}</Button>
-      </Row>)}
-      <div className="tr-add">
-        <TextField value={add} onChange={e => setAdd(e.target.value)} placeholder={t('Account id')} aria-label={t('Account id')} autoCapitalize="off" spellCheck={false} />
-        <Button size="sm" variant="tinted" disabled={!add.trim()} onClick={addTrainer}>{t('Add')}</Button>
-      </div>
-    </Section>
-    <SearchField value={who} onChange={setWho} onClear={() => setWho('')} placeholder={t('Search members')} aria-label={t('Search members')} />
-    {g.trainers.length > 0 && <div className="tr-chips" role="group" aria-label={t('Filter by trainer')}>
-      {[{ id: 'all', name: t('All') }, ...g.trainers, { id: 'none', name: t('No trainer') }].map(x =>
-        <button key={x.id} className={'chip nocap' + (trainer === x.id ? ' on' : '')} aria-pressed={trainer === x.id} onClick={() => setTrainer(x.id)}>{x.name}</button>)}
-    </div>}
-    <div className="tr-rows">
-      {members.map(m => <div key={m.member.id} className="tr-row">
-        <button className="tr-row-b" disabled={!m.sharesWithLead} onClick={() => openMember({ member: m.member })}>
+      {filter === 'all' && gymExtra.map(m => <div key={m.member.id} className={'tr-row' + (currentId === m.member.id ? ' cur' : '')}>
+        <button className="tr-row-b" disabled={!m.sharesWithLead} onClick={() => openMember({ member: m.member })}
+          aria-current={currentId === m.member.id ? 'true' : undefined}>
           <Avatar id={m.member.id} name={m.member.name} />
           <span className="tr-row-m">
             <span className="tr-row-t">{m.member.name}</span>
@@ -209,8 +182,20 @@ function GymView({ gymId, openMember }) {
           {m.sharesWithLead && <Icon name="chevronRight" className="tr-row-c" />}
         </button>
       </div>)}
-      {!members.length && <p className="tr-empty">{g.members.length ? t('Nobody here with that. Try another filter.') : t('Nobody joined yet. The join code is up top.')}</p>}
     </div>
+    {gym && <Section title={t('Trainers')} footer={t('Add a trainer by the account id from their Settings. Members still decide what each trainer sees.')}>
+      {gym.trainers.map(tr => <Row key={tr.id} icon="personCircle" iconTint="var(--acc)" title={tr.name} subtitle={t('Members: {0}', tr.members)}>
+        <Button size="xs" variant="plain" className="tr-danger" onClick={() => remove(tr)}>{t('Remove')}</Button>
+      </Row>)}
+      <div className="tr-add">
+        <TextField value={add} onChange={e => setAdd(e.target.value)} placeholder={t('Account id')} aria-label={t('Account id')} autoCapitalize="off" spellCheck={false} />
+        <Button size="sm" variant="tinted" disabled={!add.trim()} onClick={addTrainer}>{t('Add')}</Button>
+      </div>
+    </Section>}
+    {selecting && <div className="tr-bulk" role="toolbar" aria-label={t('Selected members')}>
+      <span>{t('{0} selected', chosen.length)}</span>
+      <Button variant="primary" size="sm" icon="dumbbell" disabled={!chosen.length} onClick={assign}>{t('Assign a routine')}</Button>
+    </div>}
   </div>
 }
 
@@ -273,12 +258,13 @@ function Dashboard({ config }) {
   const gymParam = new URLSearchParams(loc.search).get('gym')
   const [list, setList] = useState(() => (listCache && Date.now() - listCache.at < CACHE_MS ? listCache.list : null))
   const [overview, setOverview] = useState(() => listCache?.overview || null)
+  const [gym, setGym] = useState(() => listCache?.gym || null)
   const [loading, setLoading] = useState(false)
   const [selected, setSelected] = useState([])
   const load = () => {
     setLoading(true)
     Promise.all([roles.trainer ? getMembers() : Promise.resolve({ members: [], leads: [] }), roles.trainer ? getOverview().catch(() => null) : Promise.resolve(null)])
-      .then(([l, o]) => { setList(l); setOverview(o); listCache = { at: Date.now(), list: l, overview: o } })
+      .then(([l, o]) => { setList(l); setOverview(o); listCache = { ...(listCache || {}), at: Date.now(), list: l, overview: o } })
       .catch(e => toast(trainerError(e)))
       .finally(() => setLoading(false))
   }
@@ -291,15 +277,18 @@ function Dashboard({ config }) {
     getMembers().then(l => setLeadGyms(l.leads || [])).catch(() => {})
   }, [roles.trainer, roles.lead])
   const gyms = leads.length ? leads : leadGyms
-  const view = gymParam || (!roles.trainer && gyms[0]?.id) || 'mine'
+  const activeGymId = gymParam || gyms[0]?.id || null
+  const loadGym = () => {
+    if (!activeGymId) return
+    getGym(activeGymId).then(g => { setGym(g); listCache = { ...(listCache || {}), at: Date.now(), gym: g } }).catch(e => toast(trainerError(e)))
+  }
+  useEffect(() => { loadGym() }, [activeGymId])
   const back = () => nav(gymParam ? `/trainer?gym=${gymParam}` : '/trainer')
   const open = m => nav(`/trainer/m/${encodeURIComponent(m.member.id)}${gymParam ? `?gym=${gymParam}` : ''}`)
   const switchOpts = (roles.trainer ? 1 : 0) + gyms.length
-  const switcher = switchOpts > 1 && <Segmented className="tr-switch" value={view} onChange={v => nav(v === 'mine' ? '/trainer' : `/trainer?gym=${v}`, { replace: true })}
-    options={[...(roles.trainer ? [{ value: 'mine', label: t('My members') }] : []), ...gyms.map(g => ({ value: g.id, label: g.name }))]} />
-  const left = view === 'mine'
-    ? <MemberList list={list} overview={overview} reload={load} selected={selected} setSelected={setSelected} openMember={open} currentId={id} loading={loading} />
-    : <GymView gymId={view} openMember={open} />
+  const switcher = gyms.length > 1 && <Segmented className="tr-switch" value={activeGymId || ''} onChange={v => nav(`/trainer?gym=${v}`, { replace: true })}
+    options={gyms.map(g => ({ value: g.id, label: g.name }))} />
+  const left = <MemberList list={list} overview={overview} gym={gym} reload={load} reloadGym={loadGym} selected={selected} setSelected={setSelected} openMember={open} currentId={id} loading={loading} />
   if (id && !wide) return <div className="tr-dash"><Detail id={id} onBack={back} reloadList={load} /></div>
   return <div className={'tr-dash' + (wide ? ' wide' : '')}>
     <div className="tr-col-l">{switcher}{left}</div>
