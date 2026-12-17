@@ -206,7 +206,16 @@ export function dashboardRoutes({ json, readBody, userById, audit, org, perms, l
       if (needEx.size) {
         const own = state.read(user.id) || {};
         const customs = (Array.isArray(own.customEx) ? own.customEx : []).filter(c => c && needEx.has(String(c.id))).map(customCopy);
-        if (customs.length) ops = [...customs.map(exercise => ({ op: 'custom.put', exercise })), ...ops];
+        const exMedias = [];
+        if (own.exMedia && typeof own.exMedia === 'object') {
+          for (const eid of needEx) {
+            const em = own.exMedia[eid];
+            if (em && typeof em === 'object' && em.m && typeof em.m === 'object' && em.m.hash) {
+              exMedias.push({ op: 'exmedia.put', exId: eid, entry: { m: em.m, ...(em.show ? { show: em.show } : {}) } });
+            }
+          }
+        }
+        if (customs.length || exMedias.length) ops = [...customs.map(exercise => ({ op: 'custom.put', exercise })), ...exMedias, ...ops];
       }
       const tri = triage(user, member.id, ops);
       if (tri.refused.length === ops.length) {
@@ -252,9 +261,19 @@ export function dashboardRoutes({ json, readBody, userById, audit, org, perms, l
       }
       const need = new Set(routine.ex.map(e => String(e.id)));
       const customs = (Array.isArray(own.customEx) ? own.customEx : []).filter(c => c && need.has(String(c.id))).map(customCopy);
+      const exMedias = [];
+      if (own.exMedia && typeof own.exMedia === 'object') {
+        for (const eid of need) {
+          const em = own.exMedia[eid];
+          if (em && typeof em === 'object' && em.m && typeof em.m === 'object' && em.m.hash) {
+            exMedias.push({ op: 'exmedia.put', exId: eid, entry: { m: em.m, ...(em.show ? { show: em.show } : {}) } });
+          }
+        }
+      }
       const origin_ = originFor({ kind: 'trainer', id: user.id, sourceId: String(src.id), version: Number.isFinite(src._ts) ? 1 : undefined, by: user.name, server: origin });
       const ops = [
         ...customs.map(exercise => ({ op: 'custom.put', exercise })),
+        ...exMedias,
         { op: 'routine.put', routine, origin: origin_ },
         ...(day != null ? [{ op: 'week.add', day }] : []),
       ];
