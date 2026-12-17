@@ -130,6 +130,34 @@ export function createOrgStore({ file, now = Date.now, leadMode = 'row' } = {}) 
     };
   }
 
+  function enrollUserToDefaultGym(memberId) {
+    if (!memberId) return null;
+    return mutate(o => {
+      const g = o.gyms.find(x => !x.disabled);
+      if (!g) return null;
+      const leads = o.staff.filter(s => !s.until && s.gymId === g.id && s.role === 'lead');
+      if (leads.some(s => s.userId === memberId)) return null;
+      if (!membership(g.id, memberId)) {
+        o.memberships.push({ gymId: g.id, userId: memberId, since: now(), until: null });
+      }
+      const cats = ['bodyweight', 'measurements', 'metrics', 'notes', 'nutrition', 'photos', 'plans', 'workouts'];
+      const fullScopes = Object.fromEntries(cats.map(k => [k, 'apply']));
+      let lead = o.grants.find(x => x.memberId === memberId && x.kind === 'lead' && x.granteeId === g.id && x.status !== 'ended');
+      if (!lead && LEAD !== 'none') {
+        lead = { id: id('gr_'), memberId, kind: 'lead', granteeId: g.id, gymId: g.id, scopes: { ...fullScopes }, status: 'active', created: now(), updated: now() };
+        lead.consentId = addConsent(o, consentRecord({ kind: 'lead', memberId, subjectId: lead.id, scopes: lead.scopes, lang: 'en', now: now() })).id;
+        o.grants.push(lead);
+      }
+      for (const st of leads) {
+        const hasTr = o.grants.some(x => x.memberId === memberId && x.kind === 'trainer' && x.granteeId === st.userId && x.status !== 'ended');
+        if (!hasTr) {
+          o.grants.push({ id: id('gr_'), memberId, kind: 'trainer', granteeId: st.userId, gymId: g.id, scopes: { ...fullScopes }, status: 'active', created: now(), updated: now() });
+        }
+      }
+      return { gymId: g.id };
+    });
+  }
+
   return {
     get: () => org,
     gym, activeGym, staffOf, isFreeTrainer, membership, grant,
@@ -171,7 +199,7 @@ export function createOrgStore({ file, now = Date.now, leadMode = 'row' } = {}) 
         return on;
       });
     },
-    rolesOf,
+    rolesOf, enrollUserToDefaultGym,
     gymCounts(gid) {
       return {
         leads: org.staff.filter(s => s.gymId === gid && s.role === 'lead' && live(s)).length,
