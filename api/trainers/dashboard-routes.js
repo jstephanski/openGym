@@ -30,7 +30,7 @@ const DAY = 86400000;
 const isISO = d => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d) && !Number.isNaN(Date.parse(d + 'T00:00:00Z'));
 const UNDO_DAYS = 30;
 
-export function dashboardRoutes({ json, readBody, userById, audit, org, perms, log, budgets, notify, nutrition, state, origin, helpers, media = null }) {
+export function dashboardRoutes({ json, readBody, userById, audit, org, perms, log, budgets, notify, nutrition, state, origin, helpers, media = null, vitalsTokenFor, writeVitals }) {
   const { guard, nameOf, person, gymCard, pausedWhy, consentBody, text, idOf } = helpers;
   const nowMs = () => Date.now();
 
@@ -173,8 +173,22 @@ export function dashboardRoutes({ json, readBody, userById, audit, org, perms, l
       const shown = proj.shared.filter(c => c !== 'nutrition' || nut);
       for (const c of shown) lookedAt(member.id, actorOf(user, acc.via[c]), [c]);
       const may = Object.fromEntries(CATEGORY_IDS.map(c => [c, acc.levels[c]]));
-      json(res, 200, { member: person(member.id), today, levels: may, grants, ...proj, comments, suggestions, changes,
+      const memState = S || {};
+      const vitals = acc.levels.metrics !== 'off' && Array.isArray(memState.vitals) ? memState.vitals.slice(-30) : [];
+      const vitalsToken = vitalsTokenFor ? vitalsTokenFor(member) : null;
+      json(res, 200, { member: person(member.id), today, levels: may, grants, ...proj, vitals, vitalsToken, comments, suggestions, changes,
         pending: pendingFrom(member.id, user.id) });
+    }),
+
+    'POST /api/trainer/vitals': guard('trainer.ops', async (req, res, user) => {
+      const body = await readBody(req);
+      const member = userById(idOf(body.memberId));
+      if (!member || member.disabled) return json(res, 404, { error: 'no such member', code: 'not-found' });
+      if (!perms.can(user, 'apply', { memberId: member.id }, 'metrics').ok) {
+        return json(res, 403, { error: 'they did not let you update metrics', code: 'level' });
+      }
+      const out = writeVitals(member.id, body.entries || [body]);
+      json(res, 200, { ok: true, ...out });
     }),
 
     // One progress photo of a member: the grant is read again for this very file, the file has to be
