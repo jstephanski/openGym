@@ -2323,7 +2323,22 @@ const mediaRoutes = {
     if (!user) return json(res, 401, { error: 'not signed in' });
     // Only ever the caller's own folder: another profile's file is exactly as missing as one
     // that was never uploaded.
-    const f = MEDIA.file(user.id, req.mediaHash);
+    let f = MEDIA.file(user.id, req.mediaHash);
+    if (!f) {
+      const o = org.get();
+      const trainerIds = new Set();
+      for (const g of o.grants || []) {
+        if (g.memberId !== user.id || g.status !== 'active') continue;
+        if (g.kind === 'trainer') trainerIds.add(g.granteeId);
+        else if (g.kind === 'lead') {
+          for (const st of o.staff || []) if (!st.until && st.gymId === g.granteeId && st.role === 'lead') trainerIds.add(st.userId);
+        }
+      }
+      for (const tid of trainerIds) {
+        f = MEDIA.file(tid, req.mediaHash);
+        if (f) break;
+      }
+    }
     if (!f) throw new MediaError(404, 'media-missing');
     await sendMediaFile(res, f, req.mediaHash);
   },
