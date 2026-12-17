@@ -316,3 +316,120 @@ export function MeasureSheet({ member, level, close, done }) {
     <Button variant="primary" icon="check" disabled={busy || !Object.keys(values).length} onClick={go}>{level === 'apply' ? t('Save') : t('Send')}</Button>
   </>
 }
+
+export function DayWorkoutSheet({ member, routine, date, customEx = [], close, done }) {
+  const toast = useUI(s => s.toast)
+  const [name, setName] = useState(routine.name || '')
+  const [ex, setEx] = useState(() => (routine.ex || []).map(e => ({ ...e })))
+  const [newName, setNewName] = useState('')
+  const [newSets, setNewSets] = useState('3')
+  const [newReps, setNewReps] = useState('12')
+  const [busy, setBusy] = useState(false)
+
+  const exLabel = e => customEx.find(c => String(c.id) === String(e.id))?.name || e.name || exName(e.id, customEx) || String(e.id)
+  const updateEx = (i, patch) => setEx(xs => xs.map((x, idx) => (idx === i ? { ...x, ...patch } : x)))
+  const removeEx = i => setEx(xs => xs.filter((_, idx) => idx !== i))
+  const addEx = () => {
+    const nm = newName.trim()
+    if (!nm) return
+    const setsNum = +newSets || 1
+    const repsVal = newReps.trim()
+    setEx(xs => [...xs, {
+      id: 'cx_' + Math.random().toString(36).slice(2, 10),
+      name: nm,
+      sets: setsNum,
+      reps: repsVal === '' ? 12 : (isNaN(+repsVal) ? repsVal : +repsVal),
+      _isNewCustom: true,
+    }])
+    setNewName('')
+    setNewSets('3')
+    setNewReps('12')
+  }
+
+  const save = () => {
+    if (!ex.length) return
+    setBusy(true)
+    const customOps = ex.filter(e => e._isNewCustom).map(e => ({ op: 'custom.put', exercise: { id: e.id, name: e.name } }))
+    const cleanEx = ex.map(e => {
+      const copy = { ...e }
+      delete copy._isNewCustom
+      return copy
+    })
+    const isDayOnly = routine.schedule?.date === date && routine.schedule?.repeat === false
+    const routinePayload = {
+      ...routine,
+      name: name.trim() || routine.name,
+      ex: cleanEx,
+      schedule: {
+        date,
+        repeat: false,
+        until: date,
+        forRoutineId: isDayOnly ? (routine.schedule?.forRoutineId || null) : routine.id,
+      },
+    }
+    delete routinePayload.id
+    delete routinePayload._by
+    delete routinePayload.origin
+    delete routinePayload._ts
+    delete routinePayload._f
+    delete routinePayload._u
+    const putOp = isDayOnly
+      ? { op: 'routine.put', id: routine.id, routine: routinePayload }
+      : { op: 'routine.put', routine: routinePayload, origin: { kind: 'trainer', id: 'self' } }
+    sendOps(member.id, [...customOps, putOp])
+      .then(() => { toast(t('Saved for {0}', date)); close(); done?.() })
+      .catch(e => { setBusy(false); toast(trainerError(e)) })
+  }
+
+  return <>
+    <h3>{t('Edit workout · {0}', date)}</h3>
+    <label style={{ display: 'block', marginBottom: 4 }} className="muted small">{t('Workout name')}</label>
+    <TextField aria-label={t('Workout name')} value={name} onChange={e => setName(e.target.value)} />
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 10 }}>
+      {ex.map((e, i) => <div key={e.id + '_' + i} className="tr-card tr-edit-ex" style={{ padding: 10 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+          <strong>{exLabel(e)}</strong>
+          <Button size="xs" variant="plain" className="tr-danger" onClick={() => removeEx(i)} aria-label={t('Remove')}>×</Button>
+        </div>
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 6, marginBottom: 6 }}>
+          <div>
+            <div className="muted small" style={{ marginBottom: 2 }}>{t('Sets')}</div>
+            <TextField aria-label={t('Sets')} value={String(e.sets ?? '')} onChange={ev => updateEx(i, { sets: ev.target.value === '' ? '' : (isNaN(+ev.target.value) ? ev.target.value : +ev.target.value) })} />
+          </div>
+          <div>
+            <div className="muted small" style={{ marginBottom: 2 }}>{t('Reps')}</div>
+            <TextField aria-label={t('Reps')} value={String(e.reps ?? '')} onChange={ev => updateEx(i, { reps: ev.target.value === '' ? '' : (isNaN(+ev.target.value) ? ev.target.value : +ev.target.value) })} />
+          </div>
+          <div>
+            <div className="muted small" style={{ marginBottom: 2 }}>{t('Load')}</div>
+            <TextField aria-label={t('Load')} value={String(e.load ?? e.kg ?? '')} onChange={ev => updateEx(i, { load: ev.target.value })} />
+          </div>
+        </div>
+        <div className="muted small" style={{ marginBottom: 2 }}>{t('Note')}</div>
+        <TextField aria-label={t('Note')} value={e.note ?? ''} onChange={ev => updateEx(i, { note: ev.target.value })} />
+      </div>)}
+    </div>
+    <div className="tr-card" style={{ padding: 10, marginTop: 10 }}>
+      <div className="tr-card-t">{t('Add exercise')}</div>
+      <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr 1fr auto', gap: 6, alignItems: 'end' }}>
+        <div>
+          <div className="muted small" style={{ marginBottom: 2 }}>{t('Exercise')}</div>
+          <TextField aria-label={t('Exercise')} value={newName} onChange={e => setNewName(e.target.value)} placeholder={t('Name')} />
+        </div>
+        <div>
+          <div className="muted small" style={{ marginBottom: 2 }}>{t('Sets')}</div>
+          <TextField aria-label={t('New sets')} value={newSets} onChange={e => setNewSets(e.target.value)} />
+        </div>
+        <div>
+          <div className="muted small" style={{ marginBottom: 2 }}>{t('Reps')}</div>
+          <TextField aria-label={t('New reps')} value={newReps} onChange={e => setNewReps(e.target.value)} />
+        </div>
+        <Button size="sm" variant="tinted" disabled={!newName.trim()} onClick={addEx}>{t('Add')}</Button>
+      </div>
+    </div>
+    <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
+      <Button variant="primary" disabled={busy || !ex.length} onClick={save}>{t('Save for {0} only', date)}</Button>
+      <Button variant="plain" onClick={close}>{t('Cancel')}</Button>
+    </div>
+  </>
+}
