@@ -376,7 +376,7 @@ export function DayWorkoutSheet({ member, routine, date, customEx = [], close, d
     const putOp = isDayOnly
       ? { op: 'routine.put', id: routine.id, routine: routinePayload }
       : { op: 'routine.put', routine: routinePayload, origin: { kind: 'trainer', id: 'self' } }
-    sendOps(member.id, [...customOps, putOp])
+    sendOps(member.id, [putOp])
       .then(() => { toast(t('Saved for {0}', date)); close(); done?.() })
       .catch(e => { setBusy(false); toast(trainerError(e)) })
   }
