@@ -58,7 +58,7 @@ export function createPermissions({ org, userById, isAdmin, isOwner = () => fals
       // Gym lead has full trainer overlap for any shared category on a lead grant.
       const raw = rank(g.scopes?.[category]);
       const r = g.kind === 'lead' ? (raw > 0 ? 3 : 0) : Math.min(raw, 3);
-      if (r > best) { best = r; via = g.id; }
+      if (r > best || (r === best && g.kind === 'trainer')) { best = r; via = g.id; }
     }
     return { best, via };
   }
