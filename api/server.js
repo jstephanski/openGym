@@ -509,6 +509,59 @@ function readStateCached(uid) {
 // joins the records and the document goes in one revision further. The devices see the new revision
 // on their next check (every half minute) and merge it. `skipIf(result)` true leaves the file alone.
 // A profile with no document on the server yet is refused: there is nothing of theirs to merge into.
+function ensureVitalsToken(u) {
+  if (!u) return null;
+  if (!u.vitalsToken) {
+    u.vitalsToken = 'vt_' + crypto.randomBytes(18).toString('base64url');
+    saveDb();
+  }
+  return u.vitalsToken;
+}
+function normalizeVitalsEntry(raw, nowMs) {
+  if (!raw || typeof raw !== 'object') return null;
+  const d = typeof (raw.d || raw.date) === 'string' && /^\d{4}-\d{2}-\d{2}$/.test((raw.d || raw.date).trim())
+    ? (raw.d || raw.date).trim()
+    : new Date(nowMs).toISOString().slice(0, 10);
+  const num = (v, lo, hi, dec = 0) => {
+    if (v == null || v === '') return undefined;
+    const n = Number(v);
+    if (!Number.isFinite(n) || n < lo || n > hi) return undefined;
+    const p = Math.pow(10, dec);
+    return Math.round(n * p) / p;
+  };
+  const sleepRaw = raw.sleepHrs ?? raw.sleep ?? raw.sleepHours;
+  const sleepHrs = num(sleepRaw, 0, 24, 2);
+  const rhr = num(raw.rhr ?? raw.restingHeartRate, 25, 220, 0);
+  const avgHr = num(raw.avgHr ?? raw.heartRate ?? raw.hr, 30, 240, 0);
+  const hrv = num(raw.hrv, 1, 300, 0);
+  const steps = num(raw.steps, 0, 200000, 0);
+  if (sleepHrs === undefined && rhr === undefined && avgHr === undefined && hrv === undefined && steps === undefined) return null;
+  const out = { d, t: nowMs };
+  if (sleepHrs !== undefined) out.sleepHrs = sleepHrs;
+  if (rhr !== undefined) out.rhr = rhr;
+  if (avgHr !== undefined) out.avgHr = avgHr;
+  if (hrv !== undefined) out.hrv = hrv;
+  if (steps !== undefined) out.steps = steps;
+  if (typeof raw.source === 'string' && raw.source.trim()) out.source = raw.source.trim().slice(0, 40);
+  return out;
+}
+function upsertVitals(uid, entries) {
+  const listIn = Array.isArray(entries) ? entries : [entries];
+  return writeStateAs(uid, (S, t) => {
+    if (!Array.isArray(S.vitals)) S.vitals = [];
+    let added = 0;
+    for (const raw of listIn.slice(0, 60)) {
+      const entry = normalizeVitalsEntry(raw, t);
+      if (!entry) continue;
+      const idx = S.vitals.findIndex(x => x && x.d === entry.d);
+      S.vitals[idx >= 0 ? idx : S.vitals.length] = idx >= 0 ? { ...S.vitals[idx], ...entry } : entry;
+      added++;
+    }
+    S.vitals.sort((a, b) => (a.d < b.d ? -1 : a.d > b.d ? 1 : 0));
+    if (S.vitals.length > 120) S.vitals = S.vitals.slice(-120);
+    return { count: added, latest: S.vitals[S.vitals.length - 1] || null, vitals: S.vitals.slice(-30) };
+  });
+}
 function writeStateAs(uid, fn, { skipIf = null } = {}) {
   const rawCur = readStateStrict(uid);
   if (rawCur === UNREADABLE) throw new OrgError(503, 'state-unreadable', 'that profile cannot be read right now');
@@ -866,7 +919,7 @@ const clearCookie = COOKIE === LEGACY_COOKIE
 // Authorization header is the only credential the route reads, and no browser attaches one.
 // The connector's OAuth registration and token exchange (oauth.js) are called by the assistant's
 // own server: the code and verifier in the body are the credential, and no cookie is read.
-const CSRF_EXEMPT = new Set(['POST /api/oauth/register', 'POST /api/oauth/token', 'POST /api/oauth/revoke', 'POST /api/pair/redeem', 'POST /api/watch/redeem', 'POST /api/watch/box', 'POST /api/oidc/app/redeem', 'PUT /api/token/data']);
+const CSRF_EXEMPT = new Set(['POST /api/oauth/register', 'POST /api/oauth/token', 'POST /api/oauth/revoke', 'POST /api/pair/redeem', 'POST /api/watch/redeem', 'POST /api/watch/box', 'POST /api/oidc/app/redeem', 'PUT /api/token/data', 'POST /api/vitals']);
 // The routes that answer to the credential in the body and never to a Bearer. No Bearer is the
 // credential that acts there, so none buys the shortcut below: any valid token would do, the
 // attacker's own included.
@@ -3686,8 +3739,25 @@ const routes = {
     json, readBody, audit, origin: APP_ORIGIN, userById: id => db.users.find(u => u.id === id) || null,
     org, perms, log: shareLog, budgets, notify: trainerNotify, nutrition: NUTRITION, helpers: trainerApi.helpers,
     state: { read: uid => readStateCached(uid), write: writeStateAs },
-    media: MEDIA_ON ? { file: (uid, hash) => MEDIA.file(uid, hash), send: sendMediaFile } : null
+    media: MEDIA_ON ? { file: (uid, hash) => MEDIA.file(uid, hash), send: sendMediaFile } : null,
+    vitalsTokenFor: ensureVitalsToken, writeVitals: upsertVitals
   }),
+
+  /* ---------- vitals & wearables ingest ---------- */
+  'POST /api/vitals': async (req, res) => {
+    let user = req.headers['sec-fetch-site'] === 'cross-site' ? null : readSession(req);
+    if (!user) {
+      const auth = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '').trim()
+        || String(req.headers['x-vitals-token'] || '').trim()
+        || String(new URL(req.url, 'http://x').searchParams.get('token') || '').trim();
+      if (auth) user = db.users.find(u => !u.disabled && u.vitalsToken === auth) || null;
+    }
+    if (!user) return json(res, 401, { error: 'not signed in or invalid vitals token' });
+    const body = await readBody(req);
+    const entries = Array.isArray(body.entries) ? body.entries : [body];
+    const result = upsertVitals(user.id, entries);
+    json(res, 200, { ok: true, ...result });
+  },
 
   /* ---------- the community library ---------- */
   // library/routes.js and library/moderation.js; with LIBRARY off they answer 404 'sharing-off'.
