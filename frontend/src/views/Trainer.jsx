@@ -285,7 +285,6 @@ function Dashboard({ config }) {
   useEffect(() => { loadGym() }, [activeGymId])
   const back = () => nav(gymParam ? `/trainer?gym=${gymParam}` : '/trainer')
   const open = m => nav(`/trainer/m/${encodeURIComponent(m.member.id)}${gymParam ? `?gym=${gymParam}` : ''}`)
-  const switchOpts = (roles.trainer ? 1 : 0) + gyms.length
   const switcher = gyms.length > 1 && <Segmented className="tr-switch" value={activeGymId || ''} onChange={v => nav(`/trainer?gym=${v}`, { replace: true })}
     options={gyms.map(g => ({ value: g.id, label: g.name }))} />
   const left = <MemberList list={list} overview={overview} gym={gym} reload={load} reloadGym={loadGym} selected={selected} setSelected={setSelected} openMember={open} currentId={id} loading={loading} />
