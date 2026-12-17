@@ -239,6 +239,10 @@ function Detail({ id, entry, onBack, reloadList }) {
     onEdit={writable('workouts') && mine ? w => openSheet(close => <WorkoutEditSheet member={member} workout={w} customEx={d.customEx} unit={d.unit} level={levels.workouts} close={close} done={load} />) : null}
     onLog={writable('workouts') && mine ? () => openSheet(close => <WorkoutAddSheet member={member} recent={recentIds(d)} customEx={d.customEx} unit={d.unit} level={levels.workouts} close={close} done={load} />) : null}
     onMeasure={writable('measurements') && mine ? () => openSheet(close => <MeasureSheet member={member} level={levels.measurements} close={close} done={load} />) : null}
+    onLogVitals={writable('metrics') && mine ? payload => fetch('/api/trainer/vitals', {
+      method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ memberId: member.id, ...payload }),
+    }).then(r => r.json()).then(res => { if (!res.ok) throw new Error(res.error || 'Failed'); toast(t('Vitals saved')); load() }).catch(e => toast(e.message || trainerError(e))) : null}
     onRemoveRoutine={writable('plans') && mine ? removeRoutine : null}
     onEditDay={writable('plans') && mine ? (r, date, allRoutines) => openSheet(close => <DayWorkoutSheet member={member} routine={r} date={date} customEx={d.customEx} allRoutines={allRoutines || d.plans?.routines || []} close={close} done={load} />) : null}
     onAssignDate={writable('plans') && mine ? date => openSheet(close => <AssignSheet members={[asMember]} initialDate={date} close={close} done={load} />) : null}
