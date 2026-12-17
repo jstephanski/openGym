@@ -136,11 +136,98 @@ function Workouts({ d, onComment, onEdit, onLog, onMore, more, levels }) {
   </>
 }
 
-function Plan({ d, onAssign, onRemove, levels }) {
+function Plan({ d, onAssign, onRemove, onEditDay, onAssignDate, levels }) {
   const p = d.plans
+  const today = d.today || todayISO()
+  const [month, setMonth] = useState(() => today.slice(0, 7))
   const name = id => p.routines.find(r => r.id === id)?.name
   const order = weekOrder(weekStartOf(p))
+
+  const [yr, mo] = month.split('-').map(Number)
+  const monthStart = new Date(yr, mo - 1, 1)
+  const monthLabel = monthStart.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })
+  const firstWd = monthStart.getDay()
+  const daysInMonth = new Date(yr, mo, 0).getDate()
+  const shiftMonth = delta => {
+    const dt = new Date(yr, mo - 1 + delta, 1)
+    setMonth(`${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}`)
+  }
+  const routinesForDate = iso => {
+    const wd = new Date(iso + 'T12:00:00').getDay()
+    const overrides = (p.routines || []).filter(r => r?.schedule?.date === iso && r?.schedule?.repeat === false)
+    const replaced = new Set(overrides.map(r => r.schedule?.forRoutineId).filter(Boolean))
+    const weekly = [].concat(p.week?.[wd] || [])
+      .map(id => (p.routines || []).find(r => r.id === id))
+      .filter(r => {
+        if (!r || replaced.has(r.id)) return false
+        if (r.schedule) {
+          if (r.schedule.repeat === false) return r.schedule.date === iso
+          if (r.schedule.date && iso < r.schedule.date) return false
+          if (r.schedule.until && iso > r.schedule.until) return false
+        }
+        return true
+      })
+    const seen = new Set()
+    return [...overrides, ...weekly].filter(r => {
+      if (!r || seen.has(r.id)) return false
+      seen.add(r.id)
+      return true
+    })
+  }
+  const calDays = Array.from({ length: daysInMonth }, (_, i) => {
+    const dayNum = i + 1
+    const iso = `${month}-${String(dayNum).padStart(2, '0')}`
+    return { dayNum, iso, items: routinesForDate(iso) }
+  })
+
   return <>
+    <div className="tr-card">
+      <div className="tr-card-t" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+        <span>{t('Calendar')}</span>
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+          <button type="button" className="iconbtn" onClick={() => shiftMonth(-1)} aria-label={t('Previous month')}><Icon name="chevronLeft" /></button>
+          <span style={{ minWidth: 120, textAlign: 'center', fontWeight: 600 }}>{monthLabel}</span>
+          <button type="button" className="iconbtn" onClick={() => shiftMonth(1)} aria-label={t('Next month')}><Icon name="chevronRight" /></button>
+        </span>
+      </div>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, minmax(0, 1fr))', gap: 4, textAlign: 'center', fontSize: 11, opacity: 0.7, marginBottom: 4 }}>
+        {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map(d => <div key={d}>{t(d)}</div>)}
+      </div>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, minmax(0, 1fr))', gap: 4 }}>
+        {Array.from({ length: firstWd }, (_, i) => <div key={'pad_' + i} />)}
+        {calDays.map(({ dayNum, iso, items }) => <div key={iso} style={{
+          minHeight: 58,
+          padding: 4,
+          borderRadius: 8,
+          background: 'rgba(255,255,255,0.03)',
+          border: iso === today ? '1px solid var(--acc)' : '1px solid rgba(255,255,255,0.06)',
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 3,
+        }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 11 }}>
+            <span style={{ fontWeight: iso === today ? 700 : 500, opacity: iso === today ? 1 : 0.75 }}>{dayNum}</span>
+            {onAssignDate && <button type="button" onClick={() => onAssignDate(iso)} aria-label={t('Add workout to {0}', iso)}
+              style={{ background: 'none', border: 'none', color: 'var(--acc)', cursor: 'pointer', padding: '0 2px', fontSize: 14, lineHeight: 1 }}>+</button>}
+          </div>
+          {items.map(r => <button key={r.id} type="button" disabled={!onEditDay} onClick={() => onEditDay?.(r, iso)}
+            title={r.name}
+            style={{
+              background: r.schedule?.repeat === false ? 'rgba(163, 230, 53, 0.22)' : 'rgba(255,255,255,0.1)',
+              color: 'inherit',
+              border: 'none',
+              borderRadius: 4,
+              padding: '2px 4px',
+              fontSize: 10,
+              textAlign: 'left',
+              cursor: onEditDay ? 'pointer' : 'default',
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              whiteSpace: 'nowrap',
+            }}>{r.name}</button>)}
+        </div>)}
+      </div>
+    </div>
     <div className="tr-card">
       <div className="tr-card-t">{t('Week plan')}</div>
       <div className="tr-week-grid">
@@ -217,7 +304,7 @@ function Activity({ d }) {
  * `d` is a projection (GET /api/trainer/member or /api/sharing/preview). The handlers are optional:
  * without them the view is read-only (the member's preview, a gym lead).
  */
-export default function TrainerMember({ d, onBack, onComment, onEdit, onLog, onAssign, onWeigh, onMeasure, onRemoveRoutine, onDisconnect, onMore, more, preview = false }) {
+export default function TrainerMember({ d, onBack, onComment, onEdit, onLog, onAssign, onWeigh, onMeasure, onRemoveRoutine, onEditDay, onAssignDate, onDisconnect, onMore, more, preview = false }) {
   const shared = useMemo(() => new Set(d.shared || []), [d])
   const tabs = useMemo(() => [
     { value: 'overview', label: t('Overview') },
@@ -245,7 +332,7 @@ export default function TrainerMember({ d, onBack, onComment, onEdit, onLog, onA
     <div className="tr-pane" key={tab}>
       {tab === 'overview' && <Overview d={d} />}
       {tab === 'workouts' && <Workouts d={d} onComment={onComment} onEdit={onEdit} onLog={onLog} onMore={onMore} more={more} levels={levels} />}
-      {tab === 'plan' && d.plans && <Plan d={d} onAssign={onAssign} onRemove={onRemoveRoutine} levels={levels} />}
+      {tab === 'plan' && d.plans && <Plan d={d} onAssign={onAssign} onRemove={onRemoveRoutine} onEditDay={onEditDay} onAssignDate={onAssignDate} levels={levels} />}
       {tab === 'body' && <Body d={d} onWeigh={onWeigh} onMeasure={onMeasure} levels={levels} />}
       {tab === 'notes' && <Notes d={d} />}
       {tab === 'activity' && <Activity d={d} />}
