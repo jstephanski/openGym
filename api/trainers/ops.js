@@ -252,10 +252,22 @@ export function applyOps(S, ops, { by, t, rand = crypto.randomBytes } = {}) {
         break;
       }
       case 'custom.put': {
-        // A custom exercise the member does not have yet; one they have keeps theirs.
-        if (findIn(S, 'customEx', o.exercise.id) >= 0) { rec.summary = { kind: o.op, name: o.exercise.name, kept: true }; break; }
+        const idx = findIn(S, 'customEx', o.exercise.id);
+        const exVal = { ...noMedia(o.exercise), ...(isMap(o.exercise.media) ? { media: clone(o.exercise.media) } : {}) };
+        if (idx >= 0) {
+          const prev = S.customEx[idx];
+          if (exVal.media && (!prev.media || prev._by?.id === label?.id)) {
+            rec.inverse.push({ list: 'customEx', key: o.exercise.id, value: clone(prev) });
+            putEntry(S, 'customEx', o.exercise.id, { ...prev, ...exVal, ...(label ? { _by: label } : {}) }, t);
+            rec.summary = { kind: o.op, name: o.exercise.name };
+            rec.touched.push({ list: 'customEx', key: o.exercise.id });
+            break;
+          }
+          rec.summary = { kind: o.op, name: o.exercise.name, kept: true };
+          break;
+        }
         rec.inverse.push({ list: 'customEx', key: o.exercise.id, value: null });
-        putEntry(S, 'customEx', o.exercise.id, { ...noMedia(o.exercise), ...(label ? { _by: label } : {}) }, t);
+        putEntry(S, 'customEx', o.exercise.id, { ...exVal, ...(label ? { _by: label } : {}) }, t);
         rec.summary = { kind: o.op, name: o.exercise.name };
         rec.touched.push({ list: 'customEx', key: o.exercise.id });
         break;
@@ -335,7 +347,11 @@ export function applyRestores(S, restores, { t }) {
   }
 }
 
-/** A trainer's own custom exercise as it travels with an assigned routine: no media, no stamps. */
-export const customCopy = c => noMedia(c);
+/** A custom exercise travelling with an assigned routine: preserves media ref, strips sync stamps. */
+export const customCopy = c => {
+  const out = noMedia(c);
+  if (isMap(c?.media)) out.media = clone(c.media);
+  return out;
+};
 /** A trainer's own routine as it travels to a member: the same cleaning a routine.put gets. */
 export const routineCopy = r => cleanRoutine(r);
