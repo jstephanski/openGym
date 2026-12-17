@@ -55,8 +55,9 @@ export function createPermissions({ org, userById, isAdmin, isOwner = () => fals
         holds = hasStaff(g.granteeId, actor.id, 'lead') && isMember(g.granteeId, memberId);
       }
       if (!holds) continue;
-      // The lead row is never more than view, whatever ended up stored.
-      const r = Math.min(rank(g.scopes?.[category]), g.kind === 'lead' ? 1 : 3);
+      // Gym lead has full trainer overlap for any shared category on a lead grant.
+      const raw = rank(g.scopes?.[category]);
+      const r = g.kind === 'lead' ? (raw > 0 ? 3 : 0) : Math.min(raw, 3);
       if (r > best) { best = r; via = g.id; }
     }
     return { best, via };
