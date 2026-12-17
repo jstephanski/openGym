@@ -10,7 +10,7 @@ import { renderQrToCanvas } from '../lib/qr.js'
 import { assignRoutine, assignOutcome, assignResult, commentOn, makeCode, makeGymCode, sendOps, trainerError, weekdayName, exName } from '../lib/trainer-api.js'
 import { MEASUREMENT_FIELDS } from '../lib/measurements.js'
 import { CATALOGUE, searchExercises } from '../lib/exercises.ts'
-import { Section, Row, SelectRow, Button, TextArea, TextField, NumberField, SearchField } from './ui.jsx'
+import { Section, Row, SelectRow, Button, TextArea, TextField, NumberField, SearchField, Check } from './ui.jsx'
 import DateField from './DateField.jsx'
 import Icon from './Icon.jsx'
 
@@ -83,20 +83,30 @@ export function GymCodeSheet({ gym, close }) {
 }
 
 /** Assign one of my routines to `members` ({ member, levels }[]), optionally onto a weekday. */
-export function AssignSheet({ members, close, done }) {
+export function AssignSheet({ members, close, done, initialDate }) {
   const toast = useUI(s => s.toast)
   const S = useStore(s => s.S)
   const routines = (S.routines || []).filter(r => r && r.ex?.length)
   const [rid, setRid] = useState(routines[0]?.id ?? null)
-  const [day, setDay] = useState('')
+  const [date, setDate] = useState(() => initialDate || todayISO())
+  const [repeat, setRepeat] = useState(false)
+  const [until, setUntil] = useState('')
   const [msg, setMsg] = useState('')
   const [busy, setBusy] = useState(false)
-  const order = weekOrder(weekStartOf(S))
+  const pickedDay = /^\d{4}-\d{2}-\d{2}$/.test(date) ? new Date(date + 'T12:00:00').getDay() : null
   const plan = members.map(m => ({ ...m, outcome: assignOutcome(m.levels) }))
   const n = plan.filter(p => p.outcome !== 'skipped').length
   const go = () => {
     setBusy(true)
-    assignRoutine({ memberIds: members.map(m => m.member.id), routineId: rid, day: day === '' ? null : +day, message: msg.trim() || undefined })
+    assignRoutine({
+      memberIds: members.map(m => m.member.id),
+      routineId: rid,
+      day: pickedDay,
+      date: date || undefined,
+      repeat,
+      until: repeat && until ? until : undefined,
+      message: msg.trim() || undefined,
+    })
       .then(r => { toast(assignResult(r)); close(); done?.(r) })
       .catch(e => { setBusy(false); toast(trainerError(e)) })
   }
@@ -107,8 +117,10 @@ export function AssignSheet({ members, close, done }) {
     <h3>{t('Assign a routine')}</h3>
     <Section>
       <SelectRow icon="dumbbell" iconTint="var(--acc)" title={t('Routine')} value={rid} options={routines.map(r => ({ value: r.id, label: r.name }))} onChange={setRid} />
-      <SelectRow icon="calendar" iconTint="var(--orange)" title={t('On their week')} value={day}
-        options={[{ value: '', label: t('Not on a day') }, ...order.map(d => ({ value: String(d), label: t('Every {0}', weekdayName(d)) }))]} onChange={setDay} />
+      <Row icon="calendar" iconTint="var(--orange)" title={<label htmlFor="tr-date">{t('Date')}</label>} subtitle={pickedDay != null ? weekdayName(pickedDay) : t('Not on a day')}>
+        <input id="tr-date" type="date" className="tr-date-in" value={date} onChange={e => setDate(e.target.value)} />
+        {date && <Button size="xs" variant="plain" onClick={() => setDate('')}>{t('Clear')}</Button>}
+      </Row>
     </Section>
     <div className="intg-field" style={{ margin: '0 0 14px' }}>
       <label className="intg-label" htmlFor="tr-msg">{t('A word with it (optional)')}</label>
@@ -119,6 +131,15 @@ export function AssignSheet({ members, close, done }) {
         value={{ applied: t('Added directly'), suggested: t('As a suggestion'), skipped: t('Skipped, plans not shared') }[p.outcome]}
         icon={p.outcome === 'applied' ? 'checkCircle' : p.outcome === 'suggested' ? 'lightbulb' : 'xmark'}
         iconTint={p.outcome === 'applied' ? 'var(--green)' : p.outcome === 'suggested' ? 'var(--orange)' : 'var(--grey)'} />)}
+    </Section>
+    <Section title={t('Repeat')} footer={!date ? t('Not scheduled on a specific day') : repeat ? (until ? t('Repeats every {0} until {1}', weekdayName(pickedDay), until) : t('Repeats every {0}', weekdayName(pickedDay))) : t('One-time workout on {0}', date)}>
+      <Row title={t('Repeat weekly')}>
+        <Check checked={repeat} onChange={v => setRepeat(typeof v === 'boolean' ? v : !repeat)} label={t('Repeat weekly')} />
+      </Row>
+      {repeat && <Row title={<label htmlFor="tr-until">{t('Stop repeating after (optional)')}</label>}>
+        <input id="tr-until" type="date" className="tr-date-in" value={until} min={date || undefined} onChange={e => setUntil(e.target.value)} />
+        {until && <Button size="xs" variant="plain" onClick={() => setUntil('')}>{t('Clear')}</Button>}
+      </Row>}
     </Section>
     <Button variant="primary" disabled={busy || !n || rid == null} onClick={go}>{n ? t('Send to {0}', n) : t('Nobody can take it')}</Button>
     <div style={{ height: 8 }} />
