@@ -201,6 +201,13 @@ export function dashboardRoutes({ json, readBody, userById, audit, org, perms, l
       if (!member || member.disabled) return json(res, 404, { error: 'no such member', code: 'not-found' });
       let ops;
       try { ops = cleanOps(body.ops); } catch (e) { if (opFail(res, e)) return; throw e; }
+      const needEx = new Set();
+      for (const o of ops) if (o.op === 'routine.put') for (const e of o.routine.ex || []) needEx.add(String(e.id));
+      if (needEx.size) {
+        const own = state.read(user.id) || {};
+        const customs = (Array.isArray(own.customEx) ? own.customEx : []).filter(c => c && needEx.has(String(c.id))).map(customCopy);
+        if (customs.length) ops = [...customs.map(exercise => ({ op: 'custom.put', exercise })), ...ops];
+      }
       const tri = triage(user, member.id, ops);
       if (tri.refused.length === ops.length) {
         if (tri.status === 403) return json(res, 403, { error: 'they did not let you change that', code: 'level' });
