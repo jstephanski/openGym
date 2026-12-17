@@ -43,9 +43,112 @@ function Tile({ label, value, sub }) {
   return <div className="tr-tile"><div className="tr-tile-l">{label}</div><div className="tr-tile-v">{value}</div>{sub && <div className="tr-tile-s">{sub}</div>}</div>
 }
 
-function Overview({ d }) {
+function VitalsCard({ d, today, onLogVitals }) {
+  const vitals = Array.isArray(d.vitals) ? d.vitals : []
+  const recent7 = vitals.slice(-7)
+  const latest = vitals[vitals.length - 1] || null
+  const [showSync, setShowSync] = useState(false)
+  const [showForm, setShowForm] = useState(false)
+  const [copied, setCopied] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [form, setForm] = useState(() => ({ d: today, sleepHrs: '', rhr: '', avgHr: '', hrv: '', steps: '' }))
+
+  const avgOf = (key, dec = 0) => {
+    const vals = recent7.map(v => v?.[key]).filter(v => typeof v === 'number' && Number.isFinite(v))
+    if (!vals.length) return null
+    const avg = vals.reduce((a, b) => a + b, 0) / vals.length
+    const p = Math.pow(10, dec)
+    return Math.round(avg * p) / p
+  }
+  const avgSleep = avgOf('sleepHrs', 1)
+  const avgRhr = avgOf('rhr', 0)
+  const avgHr = avgOf('avgHr', 0)
+  const avgHrv = avgOf('hrv', 0)
+  const avgSteps = avgOf('steps', 0)
+
+  const endpoint = (typeof window !== 'undefined' ? window.location.origin : '') + '/api/vitals'
+  const copyToken = () => {
+    if (!d.vitalsToken) return
+    navigator.clipboard?.writeText(d.vitalsToken).catch(() => {})
+    setCopied(true)
+    setTimeout(() => setCopied(false), 2000)
+  }
+  const submitForm = async e => {
+    e.preventDefault()
+    if (!onLogVitals || saving) return
+    setSaving(true)
+    try {
+      const payload = { d: form.d || today, source: 'Trainer' }
+      if (form.sleepHrs !== '') payload.sleepHrs = Number(form.sleepHrs)
+      if (form.rhr !== '') payload.rhr = Number(form.rhr)
+      if (form.avgHr !== '') payload.avgHr = Number(form.avgHr)
+      if (form.hrv !== '') payload.hrv = Number(form.hrv)
+      if (form.steps !== '') payload.steps = Number(form.steps)
+      await onLogVitals(payload)
+      setShowForm(false)
+      setForm({ d: today, sleepHrs: '', rhr: '', avgHr: '', hrv: '', steps: '' })
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return <div className="tr-card">
+    <div className="tr-card-t" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+      <span>{t('Vitals & Wearables')}</span>
+      <span style={{ display: 'inline-flex', gap: 6, flexWrap: 'wrap' }}>
+        {d.vitalsToken && <Button variant="plain" size="xs" icon="watch" onClick={() => setShowSync(v => !v)}>{t('Apple Watch Sync')}</Button>}
+        {onLogVitals && <Button variant="plain" size="xs" icon="plus" onClick={() => setShowForm(v => !v)}>{t('Log vitals')}</Button>}
+      </span>
+    </div>
+    <div className="tr-tiles" style={{ marginBottom: vitals.length ? 10 : 0 }}>
+      <Tile label={t('Sleep')} value={latest?.sleepHrs != null ? `${latest.sleepHrs} h` : '–'} sub={avgSleep != null ? t('7d avg {0} h', avgSleep) : null} />
+      <Tile label={t('Resting HR')} value={latest?.rhr != null ? `${latest.rhr} bpm` : '–'} sub={avgRhr != null ? t('7d avg {0} bpm', avgRhr) : null} />
+      <Tile label={t('Workout HR')} value={latest?.avgHr != null ? `${latest.avgHr} bpm` : '–'} sub={avgHr != null ? t('7d avg {0} bpm', avgHr) : null} />
+      <Tile label={t('HRV')} value={latest?.hrv != null ? `${latest.hrv} ms` : '–'} sub={avgHrv != null ? t('7d avg {0} ms', avgHrv) : null} />
+      <Tile label={t('Steps')} value={latest?.steps != null ? latest.steps.toLocaleString() : '–'} sub={avgSteps != null ? t('7d avg {0}', avgSteps.toLocaleString()) : null} />
+    </div>
+    {!vitals.length && <p className="tr-empty" style={{ marginTop: 6 }}>{t('No wearable vitals synced yet.')}</p>}
+    {vitals.length > 0 && [...recent7].reverse().map(v => {
+      const parts = [
+        v.sleepHrs != null ? `${v.sleepHrs}h sleep` : null,
+        v.rhr != null ? `RHR ${v.rhr}` : null,
+        v.avgHr != null ? `HR ${v.avgHr}` : null,
+        v.hrv != null ? `HRV ${v.hrv}ms` : null,
+        v.steps != null ? `${v.steps.toLocaleString()} steps` : null,
+      ].filter(Boolean).join(' · ')
+      return <div key={v.d} className="tr-line">
+        <span className="tr-line-t">{fmtDate(v.d)}{v.source && <span className="tr-badge">{v.source}</span>}</span>
+        <span className="tr-line-v muted">{parts || '–'}</span>
+      </div>
+    })}
+    {showSync && d.vitalsToken && <div style={{ marginTop: 10, padding: 10, borderRadius: 8, background: 'rgba(255,255,255,0.04)', fontSize: 12, display: 'flex', flexDirection: 'column', gap: 6 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+        <span style={{ fontWeight: 600 }}>{t('Apple Health / Shortcuts Webhook')}</span>
+        <Button size="xs" variant="tinted" onClick={copyToken}>{copied ? t('Copied') : t('Copy Token')}</Button>
+      </div>
+      <code style={{ wordBreak: 'break-all', opacity: 0.9 }}>POST {endpoint}</code>
+      <code style={{ wordBreak: 'break-all', opacity: 0.75 }}>Authorization: Bearer {d.vitalsToken}</code>
+      <pre style={{ margin: 0, padding: 6, borderRadius: 6, background: 'rgba(0,0,0,0.25)', overflowX: 'auto', fontSize: 11 }}>{JSON.stringify({ d: today, sleepHrs: 7.5, rhr: 54, avgHr: 132, hrv: 62, steps: 8500, source: 'Apple Watch' }, null, 2)}</pre>
+    </div>}
+    {showForm && onLogVitals && <form onSubmit={submitForm} style={{ marginTop: 10, padding: 10, borderRadius: 8, background: 'rgba(255,255,255,0.04)', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(110px, 1fr))', gap: 8 }}>
+      <label style={{ fontSize: 11, display: 'flex', flexDirection: 'column', gap: 3 }}><span>{t('Date')}</span><input type="date" value={form.d} onChange={e => setForm(f => ({ ...f, d: e.target.value }))} /></label>
+      <label style={{ fontSize: 11, display: 'flex', flexDirection: 'column', gap: 3 }}><span>{t('Sleep (h)')}</span><input type="number" step="0.1" min="0" max="24" placeholder="7.5" value={form.sleepHrs} onChange={e => setForm(f => ({ ...f, sleepHrs: e.target.value }))} /></label>
+      <label style={{ fontSize: 11, display: 'flex', flexDirection: 'column', gap: 3 }}><span>{t('Resting HR')}</span><input type="number" min="25" max="220" placeholder="54" value={form.rhr} onChange={e => setForm(f => ({ ...f, rhr: e.target.value }))} /></label>
+      <label style={{ fontSize: 11, display: 'flex', flexDirection: 'column', gap: 3 }}><span>{t('Workout HR')}</span><input type="number" min="30" max="240" placeholder="132" value={form.avgHr} onChange={e => setForm(f => ({ ...f, avgHr: e.target.value }))} /></label>
+      <label style={{ fontSize: 11, display: 'flex', flexDirection: 'column', gap: 3 }}><span>{t('HRV (ms)')}</span><input type="number" min="1" max="300" placeholder="62" value={form.hrv} onChange={e => setForm(f => ({ ...f, hrv: e.target.value }))} /></label>
+      <label style={{ fontSize: 11, display: 'flex', flexDirection: 'column', gap: 3 }}><span>{t('Steps')}</span><input type="number" min="0" max="200000" placeholder="8500" value={form.steps} onChange={e => setForm(f => ({ ...f, steps: e.target.value }))} /></label>
+      <div style={{ gridColumn: '1 / -1', display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
+        <Button type="button" size="xs" variant="plain" onClick={() => setShowForm(false)}>{t('Cancel')}</Button>
+        <Button type="submit" size="xs" variant="primary" disabled={saving}>{saving ? t('Saving…') : t('Save vitals')}</Button>
+      </div>
+    </form>}
+  </div>
+}
+
+function Overview({ d, onLogVitals }) {
   const m = d.metrics, bw = d.bodyweight
   const today = d.today || todayISO()
+  const showVitals = d.levels?.metrics !== 'off'
   return <>
     {m && <div className="tr-tiles">
       <Tile label={t('Last workout')} value={m.lastWorkout ? fmtDaysAgo(m.lastWorkout, today) : t('Not yet')} />
@@ -76,7 +179,8 @@ function Overview({ d }) {
         <Spark points={bw.entries.slice(-30)} />
       </div>
     </div>}
-    {!m && !bw && <p className="tr-empty">{t('No key numbers shared. The other tabs show what is.')}</p>}
+    {showVitals && <VitalsCard d={d} today={today} onLogVitals={onLogVitals} />}
+    {!m && !bw && !showVitals && <p className="tr-empty">{t('No key numbers shared. The other tabs show what is.')}</p>}
   </>
 }
 
@@ -307,7 +411,7 @@ function Activity({ d }) {
  * `d` is a projection (GET /api/trainer/member or /api/sharing/preview). The handlers are optional:
  * without them the view is read-only (the member's preview, a gym lead).
  */
-export default function TrainerMember({ d, onBack, onComment, onEdit, onLog, onAssign, onWeigh, onMeasure, onRemoveRoutine, onEditDay, onAssignDate, onDisconnect, onMore, more, preview = false }) {
+export default function TrainerMember({ d, onBack, onComment, onEdit, onLog, onAssign, onWeigh, onMeasure, onRemoveRoutine, onEditDay, onAssignDate, onLogVitals, onDisconnect, onMore, more, preview = false }) {
   const shared = useMemo(() => new Set(d.shared || []), [d])
   const tabs = useMemo(() => [
     { value: 'overview', label: t('Overview') },
@@ -333,7 +437,7 @@ export default function TrainerMember({ d, onBack, onComment, onEdit, onLog, onA
     </div>
     {tabs.length > 1 && <Segmented className="tr-tabs" options={tabs} value={tab} onChange={setTab} />}
     <div className="tr-pane" key={tab}>
-      {tab === 'overview' && <Overview d={d} />}
+      {tab === 'overview' && <Overview d={d} onLogVitals={onLogVitals} />}
       {tab === 'workouts' && <Workouts d={d} onComment={onComment} onEdit={onEdit} onLog={onLog} onMore={onMore} more={more} levels={levels} />}
       {tab === 'plan' && d.plans && <Plan d={d} onAssign={onAssign} onRemove={onRemoveRoutine} onEditDay={onEditDay} onAssignDate={onAssignDate} levels={levels} />}
       {tab === 'body' && <Body d={d} onWeigh={onWeigh} onMeasure={onMeasure} levels={levels} />}
