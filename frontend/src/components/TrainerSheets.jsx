@@ -4,16 +4,24 @@
 import { useEffect, useRef, useState } from 'react'
 import { useStore } from '../store/useStore.js'
 import { useUI } from '../store/useUI.js'
-import { t } from '../lib/i18n.js'
-import { fmtDate, todayISO, weekOrder, weekStartOf } from '../lib/format.ts'
+import { t, exerciseNameFor, exerciseNameClass } from '../lib/i18n.js'
+import { fmtDate, todayISO, weekOrder, weekStartOf, uid, exerciseNameText } from '../lib/format.ts'
 import { renderQrToCanvas } from '../lib/qr.js'
 import { assignRoutine, assignOutcome, assignResult, commentOn, makeCode, makeGymCode, sendOps, trainerError, weekdayName, exName } from '../lib/trainer-api.js'
 import { MEASUREMENT_FIELDS } from '../lib/measurements.js'
-import { CATALOGUE, searchExercises } from '../lib/exercises.ts'
-import { Section, Row, SelectRow, Button, TextArea, TextField, NumberField, SearchField, Check } from './ui.jsx'
+import { CATALOGUE, searchExercises, exOr } from '../lib/exercises.ts'
+import { supersetUnits, moveRoutineEntry, cleanupSg, pickedExerciseConfig } from '../lib/history.ts'
+import { circuitOf, setCircuit, roundsPerStation, defaultCircuit, rememberRegular, restoreRegular } from '../lib/circuit.js'
+import { supersetMeta, setSupersetMeta } from '../lib/superset-meta.js'
+import { circuitLine, modeName, MODE_HINT } from '../lib/circuit-copy.js'
+import { ROUTINE_POLICIES, POLICY_NAME, POLICY_DESC, profileRule } from '../lib/progression.ts'
+import { ROUTINE_NOTE_MAX, routineNoteOf, setRoutineNote } from '../lib/routine-note.ts'
+import { cleanFolder, foldersOf, FOLDER_MAX } from '../lib/routine-folders.js'
+import { Section, Row, SelectRow, Switch, Button, TextArea, TextField, NumberField, SearchField, Check } from './ui.jsx'
 import DateField from './DateField.jsx'
 import Icon from './Icon.jsx'
-import { ExercisePicker } from '../sheets.jsx'
+import { Thumb } from './Media.jsx'
+import { ExercisePicker, supersetSheet } from '../sheets.jsx'
 
 async function copyText(s, toast) {
   try { await navigator.clipboard.writeText(s); toast(t('Copied')) } catch { toast(s) }
@@ -318,97 +326,282 @@ export function MeasureSheet({ member, level, close, done }) {
   </>
 }
 
-export function DayWorkoutSheet({ member, routine, date, customEx = [], close, done }) {
+export function DayWorkoutSheet({ member, routine, date, customEx = [], allRoutines = [], close, done }) {
   const toast = useUI(s => s.toast)
+  const S = useStore(s => s.S)
   const ownCustomEx = useStore(s => s.S?.customEx) || []
-  const [name, setName] = useState(routine.name || '')
-  const [ex, setEx] = useState(() => (routine.ex || []).map(e => ({ ...e })))
+  const [name, setName] = useState(() => routine?.name || t('New Workout'))
+  const [note, setNote] = useState(() => (routine ? routineNoteOf(routine) : ''))
+  const [prog, setProg] = useState(() => routine?.prog || profileRule(S))
+  const [folder, setFolder] = useState(() => routine?.folder || '')
+  const [deload, setDeload] = useState(() => routine?.excludeFromProgression === true)
+  const [ex, setEx] = useState(() => (routine?.ex || []).map(e => ({ ...e })))
   const [picking, setPicking] = useState(false)
+  const [folderOpen, setFolderOpen] = useState(false)
   const [busy, setBusy] = useState(false)
 
-  const exLabel = e => customEx.find(c => String(c.id) === String(e.id))?.name || ownCustomEx.find(c => String(c.id) === String(e.id))?.name || e.name || exName(e.id, customEx) || exName(e.id, ownCustomEx) || String(e.id)
+  const resolveEx = e => customEx.find(c => String(c.id) === String(e.id)) || ownCustomEx.find(c => String(c.id) === String(e.id)) || exOr(e.id)
+  const exLabel = e => {
+    const resolved = resolveEx(e)
+    return (!resolved?.missing && (resolved.name || resolved.n)) || e.name || exName(e.id, customEx) || exName(e.id, ownCustomEx) || String(e.id)
+  }
   const updateEx = (i, patch) => setEx(xs => xs.map((x, idx) => (idx === i ? { ...x, ...patch } : x)))
-  const removeEx = i => setEx(xs => xs.filter((_, idx) => idx !== i))
+  const removeEx = i => setEx(xs => {
+    const next = xs.filter((_, idx) => idx !== i).map(x => ({ ...x }))
+    cleanupSg(next)
+    return next
+  })
 
-  const save = () => {
-    if (!ex.length) return
-    setBusy(true)
-    const customOps = ex.filter(e => e._isNewCustom).map(e => ({ op: 'custom.put', exercise: { id: e.id, name: e.name } }))
+  const units = supersetUnits(ex)
+  const grouped = u => u.length > 1 || !!circuitOf(ex, u)
+  const unitFirst = new Set(units.filter(grouped).map(u => u[0]))
+  const ssPos = new Map()
+  units.filter(grouped).forEach((u, k) => u.forEach((idx, n) => ssPos.set(idx, String.fromCharCode(65 + (k % 26)) + (n + 1))))
+  const unitOf = new Map(units.flatMap(u => u.map(idx => [idx, u])))
+  const inSS = new Set(units.filter(grouped).flat())
+
+  const toggleLink = i => setEx(prev => {
+    if (i < 1) return prev
+    const next = prev.map(x => ({ ...x }))
+    const cur = next[i], above = next[i - 1]
+    if (cur.sg && above.sg && cur.sg === above.sg) delete cur.sg
+    else { const gid = above.sg || ('sg' + uid()); above.sg = gid; cur.sg = gid }
+    cleanupSg(next)
+    return next
+  })
+
+  const move = (i, dir) => setEx(prev => {
+    const reordered = moveRoutineEntry(prev.map(x => ({ ...x })), i, dir)
+    if (!reordered) return prev
+    cleanupSg(reordered)
+    return reordered
+  })
+
+  const saveGroup = (sg, meta) => setEx(prev => {
+    const next = prev.map(x => ({ ...x }))
+    setSupersetMeta(next, sg, meta.circuit ? { ...meta, gap: 0 } : meta)
+    setCircuit(next, sg, meta.circuit)
+    if (meta.circuit) {
+      const members = next.filter(e => e.sg === sg)
+      const n = roundsPerStation(meta.circuit, members.length)
+      for (const e of members) e.sets = n
+    }
+    cleanupSg(next)
+    return next
+  })
+
+  const editSuperset = i => {
+    const sg = ex[i]?.sg
+    if (!sg) return
+    const u = unitOf.get(i)
+    supersetSheet({ ...supersetMeta(ex, u), circuit: circuitOf(ex, u) }, meta => saveGroup(sg, meta), { single: u.length < 2 })
+  }
+
+  const allCircuit = ex.length > 0 && units.length === 1 ? circuitOf(ex, units[0]) : null
+  const routineType = allCircuit ? (allCircuit.program === 'runwalk' ? 'runwalk' : allCircuit.mode) : 'regular'
+  const pickRoutineType = v => {
+    if (v === routineType) return
+    if (v === 'regular') {
+      setEx(prev => {
+        const next = prev.map(x => ({ ...x }))
+        restoreRegular(next)
+        cleanupSg(next)
+        return next
+      })
+      return
+    }
+    const base = ex.map(x => ({ ...x }))
+    if (!base.length && v === 'runwalk') base.push({ id: '0685', ...pickedExerciseConfig('0685', undefined, S) })
+    else if (!base.length) { toast(t('Add an exercise first, then pick how it runs.')); return }
+    const sg = base.find(e => e.sg)?.sg || ('sg' + uid())
+    const cfg = defaultCircuit(v)
+    if (routineType === 'regular') rememberRegular(base)
+    for (const e of base) e.sg = sg
+    setSupersetMeta(base, sg, { ...supersetMeta(base, units[0] || [0]), circuit: cfg, gap: 0 })
+    setCircuit(base, sg, cfg)
+    const members = base.filter(e => e.sg === sg)
+    const n = roundsPerStation(cfg, members.length)
+    for (const e of members) e.sets = n
+    cleanupSg(base)
+    setEx(base)
+    supersetSheet({ ...supersetMeta(base, base.map((_, k) => k)), circuit: circuitOf(base, base.map((_, k) => k)) }, meta => saveGroup(sg, meta), { single: base.length < 2 })
+  }
+  const typeName = v => (v === 'regular' ? t('Regular') : modeName(v === 'runwalk' ? { program: 'runwalk' } : { mode: v }))
+
+  const buildPayload = (overrideName) => {
     const cleanEx = ex.map(e => {
       const copy = { ...e }
       delete copy._isNewCustom
       return copy
     })
-    const isDayOnly = routine.schedule?.date === date && routine.schedule?.repeat === false
-    const routinePayload = {
-      ...routine,
-      name: name.trim() || routine.name,
+    const isDayOnly = routine && routine.schedule?.date === date && routine.schedule?.repeat === false
+    const payload = {
+      ...(routine || {}),
+      name: (overrideName ?? name).trim() || routine?.name || t('New Workout'),
       ex: cleanEx,
+      prog,
       schedule: {
         date,
         repeat: false,
         until: date,
-        forRoutineId: isDayOnly ? (routine.schedule?.forRoutineId || null) : routine.id,
+        forRoutineId: isDayOnly ? (routine.schedule?.forRoutineId || null) : (routine?.id || null),
       },
     }
-    delete routinePayload.id
-    delete routinePayload._by
-    delete routinePayload.origin
-    delete routinePayload._ts
-    delete routinePayload._f
-    delete routinePayload._u
+    setRoutineNote(payload, note)
+    const cleanF = cleanFolder(folder)
+    if (cleanF) payload.folder = cleanF; else delete payload.folder
+    if (deload) payload.excludeFromProgression = true; else delete payload.excludeFromProgression
+    delete payload.id
+    delete payload._by
+    delete payload.origin
+    delete payload._ts
+    delete payload._f
+    delete payload._u
+    return payload
+  }
+
+  const save = () => {
+    if (!ex.length) return
+    setBusy(true)
+    const payload = buildPayload()
+    const isDayOnly = routine && routine.schedule?.date === date && routine.schedule?.repeat === false
     const putOp = isDayOnly
-      ? { op: 'routine.put', id: routine.id, routine: routinePayload }
-      : { op: 'routine.put', routine: routinePayload, origin: { kind: 'trainer', id: 'self' } }
+      ? { op: 'routine.put', id: routine.id, routine: payload }
+      : { op: 'routine.put', routine: payload, origin: { kind: 'trainer', id: 'self' } }
     sendOps(member.id, [putOp])
       .then(() => { toast(t('Saved for {0}', date)); close(); done?.() })
+      .catch(e => { setBusy(false); toast(trainerError(e)) })
+  }
+
+  const copyWorkout = () => {
+    if (!ex.length) return
+    setBusy(true)
+    const copyName = (name.trim() || routine?.name || t('New Workout')) + ' (' + t('Copy') + ')'
+    const copyPayload = buildPayload(copyName)
+    copyPayload.schedule = { date, repeat: false, until: date, forRoutineId: null }
+    sendOps(member.id, [{ op: 'routine.put', routine: copyPayload, origin: { kind: 'trainer', id: 'self' } }])
+      .then(() => { toast(t('Workout copied')); setBusy(false); done?.() })
       .catch(e => { setBusy(false); toast(trainerError(e)) })
   }
 
   if (picking) {
     return <ExercisePicker
       title={t('Add exercise')}
-      onPick={ex => {
-        setEx(list => [...list, { id: ex.id, name: ex.name || ex.n || String(ex.id), sets: 3, reps: 12 }])
+      onPick={picked => {
+        setEx(list => [...list, { id: picked.id, name: picked.name || picked.n || String(picked.id), ...pickedExerciseConfig(picked.id, undefined, S) }])
         setPicking(false)
       }}
       close={() => setPicking(false)}
     />
   }
 
+  const usedFolders = foldersOf(allRoutines)
+
   return <>
-    <h3>{t('Edit workout · {0}', date)}</h3>
+    <h3>{routine ? t('Edit workout · {0}', date) : t('New Workout · {0}', date)}</h3>
     <label style={{ display: 'block', marginBottom: 4 }} className="muted small">{t('Workout name')}</label>
-    <TextField aria-label={t('Workout name')} value={name} onChange={e => setName(e.target.value)} />
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 10 }}>
-      {ex.map((e, i) => <div key={e.id + '_' + i} className="tr-card tr-edit-ex" style={{ padding: 10 }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
-          <strong>{exLabel(e)}</strong>
-          <Button size="xs" variant="plain" className="tr-danger" onClick={() => removeEx(i)} aria-label={t('Remove')}>×</Button>
+    <input className="input" aria-label={t('Workout name')} value={name} onChange={e => setName(e.target.value)}
+      style={{ fontWeight: 600, fontSize: 'var(--fs-title3)', letterSpacing: '-.021em', marginBottom: 10 }} />
+
+    <textarea className="input routine-note" rows={2} maxLength={ROUTINE_NOTE_MAX} aria-label={t('Workout note')}
+      placeholder={t('How to run this workout. Shown at the top of the workout.')} value={note}
+      onChange={e => setNote(e.target.value)} style={{ marginBottom: 12 }} />
+
+    <div className="sect-b" style={{ marginBottom: 12 }}>
+      <SelectRow icon="chartLine" title={t('Progression')} sheetTitle={t('Progression')}
+        value={prog} onChange={setProg}
+        options={ROUTINE_POLICIES.map(p => ({ value: p, label: t(POLICY_NAME[p]), subtitle: t(POLICY_DESC[p]) }))} />
+      <Row icon="folder" iconTint="var(--blue)" title={t('Folder')} accessory="chevron" value={cleanFolder(folder) || t('None')}
+        onClick={() => setFolderOpen(v => !v)} />
+      {folderOpen && <div style={{ padding: '10px 12px', borderTop: '1px solid var(--sep)' }}>
+        <input className="input" type="text" maxLength={FOLDER_MAX} value={folder} placeholder={t('Folder name')}
+          aria-label={t('Folder name')} onChange={e => setFolder(e.target.value)} style={{ marginBottom: 8 }} />
+        <div className="folder-chips" style={{ marginBottom: 8 }}>
+          {[...new Set([...usedFolders, t('Archive')])].map(f => (
+            <button key={f} type="button" className={'chip' + (cleanFolder(folder).toLowerCase() === f.toLowerCase() ? ' on' : '')}
+              onClick={() => { setFolder(f); setFolderOpen(false) }}>{f}</button>
+          ))}
         </div>
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 6, marginBottom: 6 }}>
-          <div>
-            <div className="muted small" style={{ marginBottom: 2 }}>{t('Sets')}</div>
-            <TextField aria-label={t('Sets')} value={String(e.sets ?? '')} onChange={ev => updateEx(i, { sets: ev.target.value === '' ? '' : (isNaN(+ev.target.value) ? ev.target.value : +ev.target.value) })} />
-          </div>
-          <div>
-            <div className="muted small" style={{ marginBottom: 2 }}>{t('Reps')}</div>
-            <TextField aria-label={t('Reps')} value={String(e.reps ?? '')} onChange={ev => updateEx(i, { reps: ev.target.value === '' ? '' : (isNaN(+ev.target.value) ? ev.target.value : +ev.target.value) })} />
-          </div>
-          <div>
-            <div className="muted small" style={{ marginBottom: 2 }}>{t('Load')}</div>
-            <TextField aria-label={t('Load')} value={String(e.load ?? e.kg ?? '')} onChange={ev => updateEx(i, { load: ev.target.value })} />
-          </div>
+        <div style={{ display: 'flex', gap: 8 }}>
+          <Button size="xs" variant="tinted" onClick={() => setFolderOpen(false)}>{t('Done')}</Button>
+          {cleanFolder(folder) && <Button size="xs" variant="plain" onClick={() => { setFolder(''); setFolderOpen(false) }}>{t('No folder')}</Button>}
         </div>
-        <div className="muted small" style={{ marginBottom: 2 }}>{t('Note')}</div>
-        <TextField aria-label={t('Note')} value={e.note ?? ''} onChange={ev => updateEx(i, { note: ev.target.value })} />
-      </div>)}
+      </div>}
+      <SelectRow icon="stopwatch" title={t('Workout type')} sheetTitle={t('Workout type')} value={routineType} onChange={pickRoutineType}
+        options={['regular', 'circuit', 'amrap', 'emom', 'intervals', 'runwalk'].map(v => ({ value: v, label: typeName(v), subtitle: t(v === 'regular' ? 'Set by set, at your own pace. Supersets welcome.' : MODE_HINT[v]) }))} />
+      <Row icon="chartLineSlash" iconTint="var(--orange)" title={t('Deload workout')}
+        subtitle={t('Its workouts do not count toward progression. They still show in history and statistics.')}>
+        <Switch checked={deload} onChange={v => setDeload(typeof v === 'boolean' ? v : !deload)} />
+      </Row>
     </div>
-    <div style={{ margin: '10px 0 14px' }}>
+
+    <div className="row between plan-sec-h routine-ex-h">
+      <h4 className="sec">{t('Exercises')}</h4>
       <Button size="sm" variant="tinted" icon="plus" onClick={() => setPicking(true)}>{t('Add exercise')}</Button>
     </div>
+
+    {ex.length ? <div className="list routine-list">
+      {ex.map((e, i) => {
+        const resolved = resolveEx(e)
+        const linkedPrev = i > 0 && e.sg && ex[i - 1].sg === e.sg
+        return <div key={e.id + '_' + i} className="routine-drag-row">
+          {unitFirst.has(i) && (() => {
+            const meta = supersetMeta(ex, unitOf.get(i))
+            return <button type="button" className="ss-label ss-label-btn" onClick={() => editSuperset(i)} title={t('Name and rest of this superset')}>
+              {(() => {
+                const circ = circuitOf(ex, unitOf.get(i))
+                return circ ? <><Icon name="stopwatch" /><span className="ss-label-name">{meta.name ? `${meta.name} · ${circuitLine(circ)}` : circuitLine(circ)}</span></>
+                  : <><Icon name="link" /><span className="ss-label-name">{meta.name || t('Superset')}</span></>
+              })()}
+              <Icon name="pencil" />
+            </button>
+          })()}
+          <div className={'tr-card tr-edit-ex' + (inSS.has(i) ? ' in-ss' : '')} style={{ padding: 10 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 8 }}>
+              {ssPos.has(i) && <span className="ss-pos" aria-label={t('Superset position {0}', ssPos.get(i))}>{ssPos.get(i)}</span>}
+              <Thumb ex={resolved} />
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <strong className={exerciseNameClass(resolved)}>{exLabel(e)}</strong>
+              </div>
+              <div className="re-rail">
+                {i > 0 ? <button type="button" className={'iconbtn re-link' + (linkedPrev ? ' on-ss' : '')} title={t('Superset with exercise above')}
+                  aria-label={t('Superset with exercise above')} aria-pressed={!!linkedPrev} onClick={() => toggleLink(i)}><Icon name="link" /></button>
+                  : <span className="re-link" aria-hidden="true" />}
+                <button type="button" className="vh re-up" aria-label={t('Move up')} disabled={!moveRoutineEntry(ex, i, -1)} onClick={() => move(i, -1)}><Icon name="chevronUp" /></button>
+                <button type="button" className="vh re-down" aria-label={t('Move down')} disabled={!moveRoutineEntry(ex, i, 1)} onClick={() => move(i, 1)}><Icon name="chevronDown" /></button>
+                <Button size="xs" variant="plain" className="tr-danger" onClick={() => removeEx(i)} aria-label={t('Remove')}>×</Button>
+              </div>
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 6, marginBottom: 6 }}>
+              <div>
+                <div className="muted small" style={{ marginBottom: 2 }}>{t('Sets')}</div>
+                <TextField aria-label={t('Sets')} value={String(e.sets ?? '')} onChange={ev => updateEx(i, { sets: ev.target.value === '' ? '' : (isNaN(+ev.target.value) ? ev.target.value : +ev.target.value) })} />
+              </div>
+              <div>
+                <div className="muted small" style={{ marginBottom: 2 }}>{t('Reps')}</div>
+                <TextField aria-label={t('Reps')} value={String(e.reps ?? '')} onChange={ev => updateEx(i, { reps: ev.target.value === '' ? '' : (isNaN(+ev.target.value) ? ev.target.value : +ev.target.value) })} />
+              </div>
+              <div>
+                <div className="muted small" style={{ marginBottom: 2 }}>{t('Load')}</div>
+                <TextField aria-label={t('Load')} value={String(e.load ?? e.kg ?? '')} onChange={ev => updateEx(i, { load: ev.target.value })} />
+              </div>
+            </div>
+            <div className="muted small" style={{ marginBottom: 2 }}>{t('Note')}</div>
+            <TextField aria-label={t('Note')} value={e.note ?? ''} onChange={ev => updateEx(i, { note: ev.target.value })} />
+          </div>
+        </div>
+      })}
+    </div> : <div className="empty"><div className="ico"><Icon name="dumbbell" /></div>{t('No exercises yet. Add your first one!')}</div>}
+
+    <div className="sect-b re-acts" style={{ marginTop: 14 }}>
+      <button type="button" className="lrow tap" disabled={busy || !ex.length} onClick={copyWorkout}>
+        <Icon name="copy" className="re-act-i" />
+        <span className="lrow-m"><span className="lrow-t">{t('Copy workout')}</span></span>
+      </button>
+    </div>
+
     <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
-      <Button variant="primary" disabled={busy || !ex.length} onClick={save}>{t('Save for {0} only', date)}</Button>
+      <Button variant="primary" disabled={busy || !ex.length} onClick={save}>{routine ? t('Save for {0} only', date) : t('New Workout')}</Button>
       <Button variant="plain" onClick={close}>{t('Cancel')}</Button>
     </div>
   </>
