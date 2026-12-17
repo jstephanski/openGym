@@ -240,7 +240,7 @@ function Detail({ id, entry, onBack, reloadList }) {
     onLog={writable('workouts') && mine ? () => openSheet(close => <WorkoutAddSheet member={member} recent={recentIds(d)} customEx={d.customEx} unit={d.unit} level={levels.workouts} close={close} done={load} />) : null}
     onMeasure={writable('measurements') && mine ? () => openSheet(close => <MeasureSheet member={member} level={levels.measurements} close={close} done={load} />) : null}
     onRemoveRoutine={writable('plans') && mine ? removeRoutine : null}
-    onEditDay={writable('plans') && mine ? (r, date) => openSheet(close => <DayWorkoutSheet member={member} routine={r} date={date} customEx={d.customEx} close={close} done={load} />) : null}
+    onEditDay={writable('plans') && mine ? (r, date, allRoutines) => openSheet(close => <DayWorkoutSheet member={member} routine={r} date={date} customEx={d.customEx} allRoutines={allRoutines || d.plans?.routines || []} close={close} done={load} />) : null}
     onAssignDate={writable('plans') && mine ? date => openSheet(close => <AssignSheet members={[asMember]} initialDate={date} close={close} done={load} />) : null}
     onDisconnect={mine?.kind === 'trainer' ? disconnect : null} />
 }
