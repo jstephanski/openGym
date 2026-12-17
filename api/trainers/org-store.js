@@ -55,6 +55,20 @@ const hashCode = norm => crypto.createHash('sha256').update('trainer-code:' + no
 export function createOrgStore({ file, now = Date.now, leadMode = 'row' } = {}) {
   let org = load();
   const LEAD = leadModeOf(leadMode);
+  let backfilled = false;
+  for (const m of org.memberships) {
+    if (m.until) continue;
+    const lg = org.grants.find(g => g.memberId === m.userId && g.kind === 'lead' && g.granteeId === m.gymId && g.status === 'active');
+    if (!lg) continue;
+    for (const st of org.staff) {
+      if (st.until || st.gymId !== m.gymId || st.role !== 'lead') continue;
+      if (org.grants.some(g => g.memberId === m.userId && g.kind === 'trainer' && g.granteeId === st.userId && g.status !== 'ended')) continue;
+      const ts = Object.fromEntries(Object.keys(lg.scopes || {}).map(k => [k, lg.scopes[k] === 'off' ? 'off' : 'apply']));
+      org.grants.push({ id: id('gr_'), memberId: m.userId, kind: 'trainer', granteeId: st.userId, gymId: m.gymId, scopes: ts, status: 'active', created: now(), updated: now() });
+      backfilled = true;
+    }
+  }
+  if (backfilled) save();
 
   function load() {
     if (!file) return empty();
