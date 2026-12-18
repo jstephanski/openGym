@@ -231,6 +231,17 @@ export function createOrgStore({ file, now = Date.now, leadMode = 'row' } = {}) 
       if (!c || c.revokedAt || c.expires <= now() || c.uses >= c.maxUses) return null;
       return c;
     },
+    consumeCode(typed) {
+      return mutate(o => {
+        const norm = normalizeCode(typed);
+        if (!norm) return null;
+        const h = hashCode(norm);
+        const c = o.codes.find(x => x.hash === h);
+        if (!c || c.revokedAt || c.expires <= now() || c.uses >= c.maxUses) return null;
+        c.uses += 1;
+        return c;
+      });
+    },
     revokeCode(ownerId, codeId) {
       return mutate(() => {
         const c = org.codes.find(x => x.id === codeId && x.ownerId === ownerId);
