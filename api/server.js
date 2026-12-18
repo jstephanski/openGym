@@ -96,6 +96,13 @@ function claimFirstAdmin(req, user) {
   user.owner = true;
   audit(req, 'admin.first-user', { user });
 }
+function findSignupInvite(code) {
+  const inv = db.invites.find(i => i.code === code && !i.usedBy && !i.revoked);
+  if (inv) return { kind: 'admin', inv };
+  const oc = org.findCode(code);
+  if (oc) return { kind: 'org', oc };
+  return null;
+}
 // Guest mode ("Continue without account") keeps everything in the browser and never touches this
 // server — but on an instance meant for a known set of people, an entrance nobody can walk back
 // out of is still the wrong front door (#42). Default ON, so existing instances are unchanged;
@@ -1748,7 +1755,7 @@ const passwordRoutes = {
     const name = text(body.name).trim().slice(0, 40);
     if (!name) return json(res, 400, { error: 'name required', code: 'missing' });
     const code = text(body.code).trim().toUpperCase();
-    const invite = () => db.invites.find(i => i.code === code && !i.usedBy && !i.revoked);
+    const invite = () => findSignupInvite(code);
     if (INVITE_ONLY && addressPaused(req, res, 'signup')) return;
     if (INVITE_ONLY && !invite()) {
       audit(req, 'auth.register.denied', { ok: false, name, msg: 'invite-rejected' });
@@ -1780,12 +1787,15 @@ const passwordRoutes = {
     if (email && addressPaused(req, res, 'email')) return;
     const h = await hashPassword(body.password);
     let inv = null;
+    let orgInv = null;
     if (INVITE_ONLY) {
-      inv = invite();
-      if (!inv) {
+      const found = invite();
+      if (!found) {
         audit(req, 'auth.register.fail', { ok: false, name, msg: 'invite-invalid' });
         return json(res, 403, { error: 'invite code is no longer valid, ask for a new one', code: 'invite' });
       }
+      if (found.kind === 'admin') inv = found.inv;
+      else orgInv = found.oc;
     }
     if (nameTaken(name)) {
       // No name in the row: it is an address, and the log keeps none (maskEmail is for owners).
@@ -1797,11 +1807,12 @@ const passwordRoutes = {
     const created = new Date().toISOString();
     const user = { id: crypto.randomBytes(12).toString('base64url'), name, created, pw: { h, set: created }, ...(email ? { email } : {}) };
     if (inv) { user.invitedBy = inv.code; inv.usedBy = user.id; inv.usedAt = created; }
+    if (orgInv) { user.invitedBy = code; org.consumeCode(code); }
     claimFirstAdmin(req, user);
     db.users.push(user);
     saveDb();
     try { org.enrollUserToDefaultGym(user.id); } catch (e) { console.error('auto-enroll', e); }
-    audit(req, 'auth.register.ok', { user, msg: inv ? inv.code + ' · password' : 'password' });
+    audit(req, 'auth.register.ok', { user, msg: inv ? inv.code + ' · password' : (orgInv ? code + ' · password' : 'password') });
     json(res, 200, { user: publicUser(user) }, { 'Set-Cookie': sessionCookie(user) });
   },
 
@@ -2733,7 +2744,7 @@ const routes = {
     const name = text(body.name).trim().slice(0, 40);
     if (!name) return json(res, 400, { error: 'name required' });
     const code = text(body.code).trim().toUpperCase();
-    if (INVITE_ONLY && !db.invites.some(i => i.code === code && !i.usedBy && !i.revoked)) {
+    if (INVITE_ONLY && !findSignupInvite(code)) {
       // The rejected code itself is never recorded — a near-miss guess in the log is a liability.
       audit(req, 'auth.register.denied', { ok: false, name, msg: 'invite-rejected' });
       return json(res, 403, { error: 'a valid invite code is required', code: 'invite' });
@@ -2782,15 +2793,19 @@ const routes = {
     }
     // Re-check the invite at the last moment (it may have been used/revoked since options), then burn it.
     let invite = null;
+    let orgInvite = null;
     if (INVITE_ONLY) {
-      invite = db.invites.find(i => i.code === c.code && !i.usedBy && !i.revoked);
-      if (!invite) {
+      const found = findSignupInvite(c.code);
+      if (!found) {
         audit(req, 'auth.register.fail', { ok: false, name: c.name, msg: 'invite-invalid' });
         return json(res, 403, { error: 'invite code is no longer valid, ask for a new one', code: 'invite' });
       }
+      if (found.kind === 'admin') invite = found.inv;
+      else orgInvite = found.oc;
     }
     const user = { id: c.uid, name: c.name, created: new Date().toISOString() };
     if (invite) { user.invitedBy = invite.code; invite.usedBy = user.id; invite.usedAt = user.created; }
+    if (orgInvite) { user.invitedBy = c.code; org.consumeCode(c.code); }
     claimFirstAdmin(req, user);
     db.users.push(user);
     db.creds.push({
@@ -2803,7 +2818,7 @@ const routes = {
     });
     saveDb();
     try { org.enrollUserToDefaultGym(user.id); } catch (e) { console.error('auto-enroll', e); }
-    audit(req, 'auth.register.ok', { user, msg: invite ? invite.code : null });
+    audit(req, 'auth.register.ok', { user, msg: invite ? invite.code : (orgInvite ? c.code : null) });
     json(res, 200, { user: publicUser(user) }, { 'Set-Cookie': sessionCookie(user) });
   },
 
