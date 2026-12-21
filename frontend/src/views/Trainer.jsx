@@ -150,7 +150,7 @@ function MemberList({ list, overview, gym, reload, reloadGym, selected, setSelec
     </div>
     <Requests overview={overview} reload={reload} />
     {totalCount > 0 && <>
-      <SearchField value={query} onChange={setQuery} onClear={() => setQuery('')} placeholder={t('Search members')} aria-label={t('Search members')} />
+      <SearchField value={query} onChange={e => setQuery(e.target.value)} onClear={() => setQuery('')} placeholder={t('Search members')} aria-label={t('Search members')} />
       {direct.length > 0 && <div className="tr-controls">
         <div className="tr-chips" role="group" aria-label={t('Filter')}>
           {[{ value: 'all', label: t('All') }, { value: 'attention', label: t('Needs you') }, { value: 'pr', label: t('PRs') }, { value: 'inactive', label: t('Quiet') }].map(o =>
