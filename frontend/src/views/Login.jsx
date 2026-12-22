@@ -57,17 +57,16 @@ function RegisterSheet({ close, initialCode = '' }) {
       value={how} onChange={setHow} />
     <div style={{ height: 12 }} />
   </>
-  const inviteNote = initialCode && <div className="dim small" style={{ marginBottom: 10 }}>{t('Create your account to get started. Invite code {0} is applied, and your coach will be added automatically.', initialCode)}</div>
-  const heading = initialCode ? t('Add me as your coach!') : t('Create your profile')
+  const inviteNote = initialCode && <div className="dim small" style={{ marginBottom: 10 }}>{t('Invite code {0} applied. You will be connected with your trainer automatically.', initialCode)}</div>
   if (pwOn && how === 'password') return <>
-    <h3>{heading}</h3>
+    <h3>{t('Create your profile')}</h3>
     {choose}
     {inviteNote}
     <div className="muted small" style={{ marginBottom: 14 }}>{t('Pick a name and a password. You sign in with both.')}</div>
     <PasswordRegisterForm close={close} inviteOnly={inviteOnly} name={name} setName={setName} code={code} setCode={setCode} />
   </>
   return <>
-    <h3>{heading}</h3>
+    <h3>{t('Create your profile')}</h3>
     {choose}
     {inviteNote}
     <div className="muted small" style={{ marginBottom: 14 }}>{t('Pick a name, then confirm with {0}. The passkey lives on your device, so no password needed.', bio())}</div>
