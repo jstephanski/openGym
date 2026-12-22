@@ -19,6 +19,7 @@ import { Section, Row, SelectRow, Button, TextField } from '../components/ui.jsx
 import Icon from '../components/Icon.jsx'
 import { getInbox, answerItem, markSeen, undoChange, previewGrant, changeLines, trainerError } from '../lib/trainer-api.js'
 import { noticeText } from '../lib/trainer-notice-text.js'
+import { nav } from '../lib/nav.js'
 import TrainerMember from '../components/TrainerMember.jsx'
 
 const ICON = { metrics: 'gauge', workouts: 'dumbbell', plans: 'calendar', bodyweight: 'scale', measurements: 'ruler', photos: 'image', notes: 'pencil', nutrition: 'heart' }
@@ -85,29 +86,45 @@ function ConsentSheet({ code, preview, lang, close, done }) {
   </>
 }
 
-// A gym's join code (GY-…): no trainer, only the gym lead row, under the lead text.
+// A gym's join code (GY-…): joins the gym and connects the code's owner directly as trainer.
 const LEAD_CONSENT = 'You are joining this gym. Its gym lead sees your name and the categories you mark here, never more than view. You can change this or leave the gym any time, and it stops working the moment you do.'
 function JoinGymSheet({ code, preview, lang, close, done }) {
   const toast = useUI(s => s.toast)
   const mode = preview.leadMode
+  const hasTrainer = !!preview.trainer?.name
+  const [scopes, setScopes] = useState(preview.defaults || TRAINER_DEFAULTS)
   const [lead, setLead] = useState(preview.leadDefaults || {})
   const [busy, setBusy] = useState(false)
+  const shownLead = mode !== 'none'
+    ? (hasTrainer ? leadScopes(mode, scopes, mode === 'row' ? lead : null) : lead)
+    : null
+  const nothing = hasTrainer && sharesNothing(scopes)
   const yes = () => {
     setBusy(true)
-    connectTrainer({ code, scopes: {}, leadScopes: lead, consent: preview.consent, lang })
-      .then(() => { close(); toast(t('Welcome to {0}', preview.gym.name)); done() })
+    connectTrainer({ code, scopes: hasTrainer ? scopes : {}, leadScopes: shownLead, consent: preview.consent, lang })
+      .then(() => { close(); toast(hasTrainer ? t('Connected with {0}', preview.trainer.name) : t('Welcome to {0}', preview.gym.name)); done() })
       .catch(e => { setBusy(false); toast(sharingError(e)) })
   }
-  if (preview.member) return <><h3>{preview.gym.name}</h3><p className="intg-lead">{t('You are in this gym already.')}</p><Button onClick={close}>{t('Close')}</Button></>
+  if (preview.member) return <><h3>{preview.gym.name}</h3><p className="intg-lead">{hasTrainer ? t('You are already connected with {0}.', preview.trainer.name) : t('You are in this gym already.')}</p><Button onClick={close}>{t('Close')}</Button></>
   return <>
     <h3>{t('Join {0}?', preview.gym.name)}</h3>
-    {preview.gym.contact && <p className="intg-lead" style={{ marginBottom: 6 }}>{t('Responsible: {0}', preview.gym.contact)}</p>}
+    {(hasTrainer || preview.gym.contact) && <p className="intg-lead" style={{ marginBottom: 6 }}>
+      {hasTrainer ? t('Trainer: {0}', preview.trainer.name) : null}
+      {hasTrainer && preview.gym.contact ? <br /> : null}
+      {preview.gym.contact ? t('Responsible: {0}', preview.gym.contact) : null}
+    </p>}
+    {hasTrainer && <Section title={t('{0} can', preview.trainer.name)} footer={t('{0} sees only what is on here.', preview.trainer.name)}>
+      <ScopeRows scopes={scopes} onChange={setScopes} />
+    </Section>}
     {mode !== 'none' ? <Section title={preview.gym.leads?.length ? t('Gym lead ({0})', preview.gym.leads.join(', ')) : t('Gym lead')}
       footer={t('The gym lead only ever sees, never changes. Switch off what they should not see.')}>
-      <ScopeRows scopes={lead} onChange={setLead} cap="view" />
-    </Section> : <p className="intg-lead">{t('The gym lead sees your name, nothing else.')}</p>}
+      {mode === 'row'
+        ? <ScopeRows scopes={shownLead} onChange={setLead} cap="view" ceiling={hasTrainer ? scopes : undefined} />
+        : <Row title={shareLine(shownLead)} />}
+    </Section> : !hasTrainer && <p className="intg-lead">{t('The gym lead sees your name, nothing else.')}</p>}
     <p className="intg-lead">{preview.consent?.text === LEAD_CONSENT ? t(LEAD_CONSENT) : preview.consent?.text}</p>
-    <Button variant="primary" disabled={busy} onClick={yes}>{t('Join')}</Button>
+    {nothing && <p className="intg-problem" role="alert" style={{ marginBottom: 10 }}>{t('Share at least one thing, or tap Not now.')}</p>}
+    <Button variant="primary" disabled={busy || nothing} onClick={yes}>{t('Join')}</Button>
     <div style={{ height: 8 }} />
     <Button onClick={close} disabled={busy}>{t('Not now')}</Button>
   </>
@@ -185,8 +202,8 @@ export default function MyTrainerPage() {
     setBusy(true)
     checkCode(typed)
       .then(preview => openSheet(close => preview.kind === 'gym'
-        ? <JoinGymSheet code={typed} preview={preview} lang={lang} close={close} done={() => { setCode(''); load() }} />
-        : <ConsentSheet code={typed} preview={preview} lang={lang} close={close} done={() => { setCode(''); load() }} />))
+  ? <JoinGymSheet code={typed} preview={preview} lang={lang} close={close} done={() => { setCode(''); if (loc.search) nav('/settings/trainer', { replace: true }); load() }} />
+        : <ConsentSheet code={typed} preview={preview} lang={lang} close={close} done={() => { setCode(''); if (loc.search) nav('/settings/trainer', { replace: true }); load() }} />))
       .catch(e => toast(sharingError(e)))
       .finally(() => setBusy(false))
   }
