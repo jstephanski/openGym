@@ -130,14 +130,19 @@ export function trainerRoutes({ json, readBody, readSession, requireAdmin, userB
     'POST /api/sharing/code': guard('sharing.write', async (req, res, user) => {
       const body = await readBody(req);
       const c = lookupCode(req, res, user, body.code); if (!c) return;
+      if (c.ownerId === user.id) return json(res, 400, { error: 'that is your own code', code: 'self' });
       if (c.kind === 'gym') {
+        const fullDefaults = cleanScopes({ metrics: 'view', workouts: 'apply', plans: 'apply', bodyweight: 'apply', measurements: 'apply', photos: 'view', notes: 'view', nutrition: 'view' });
+        const alreadyTrainer = org.get().grants.some(g => g.memberId === user.id && g.kind === 'trainer' && g.granteeId === c.ownerId
+          && (g.gymId || null) === (c.gymId || null) && g.status === 'active');
         return json(res, 200, {
-          kind: 'gym', gym: gymCard(c.gymId), leadMode: org.leadMode, member: !!org.membership(c.gymId, user.id),
-          leadDefaults: org.leadMode !== 'none' ? leadScopes(org.leadMode, null, TRAINER_DEFAULTS) : null,
+          kind: 'gym', gym: gymCard(c.gymId), trainer: person(c.ownerId), leadMode: org.leadMode,
+          member: !!org.membership(c.gymId, user.id) && alreadyTrainer,
+          defaults: fullDefaults,
+          leadDefaults: org.leadMode !== 'none' ? leadScopes(org.leadMode, fullDefaults) : null,
           consent: currentConsent('lead'), expires: c.expires
         });
       }
-      if (c.ownerId === user.id) return json(res, 400, { error: 'that is your own code', code: 'self' });
       json(res, 200, { kind: 'trainer',
         trainer: person(c.ownerId), gym: c.gymId ? gymCard(c.gymId) : null, leadMode: org.leadMode,
         defaults: TRAINER_DEFAULTS, leadDefaults: c.gymId && org.leadMode !== 'none' ? leadScopes(org.leadMode, TRAINER_DEFAULTS) : null,
@@ -148,15 +153,16 @@ export function trainerRoutes({ json, readBody, readSession, requireAdmin, userB
     'POST /api/sharing/connect': guard('sharing.write', async (req, res, user) => {
       const body = await readBody(req);
       const pre = normalizeCode(body.code) ? org.findCode(body.code) : null;
-      // A gym's join code: a membership and the lead row, agreed to under the lead text.
+      // A gym's join code: joins the gym and connects the code's owner as the member's active trainer.
       if (pre?.kind === 'gym') {
         if (!consentBody(res, body.consent, 'lead')) return;
         const c = lookupCode(req, res, user, body.code); if (!c) return;
-        const out = org.joinGym({ memberId: user.id, code: c, leadPicked: body.leadScopes, lang: body.lang });
+        const out = org.joinGym({ memberId: user.id, code: c, scopes: body.scopes, leadPicked: body.leadScopes, lang: body.lang });
         const gName = org.gym(c.gymId)?.name;
         log.append(user.id, { ev: 'gym.join', actor: self(user), grantId: out.lead?.id, peer: { kind: 'gym', id: c.gymId, name: gName } });
+        if (out.grant) log.append(user.id, { ev: 'grant.create', actor: self(user), grantId: out.grant.id, peer: { kind: 'trainer', ...person(c.ownerId) } });
         notify.notice(user.id, 'joined', { from: { kind: 'gym', id: c.gymId, name: gName }, names: [gName] });
-        return json(res, 200, { ok: true, gymId: c.gymId, leadId: out.lead?.id || null, status: 'active' });
+        return json(res, 200, { ok: true, gymId: c.gymId, id: out.grant?.id || null, leadId: out.lead?.id || null, status: 'active' });
       }
       if (!consentBody(res, body.consent)) return;
       const c = lookupCode(req, res, user, body.code); if (!c) return;
