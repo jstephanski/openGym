@@ -44,11 +44,27 @@ export function effectiveRoutineIds(S: State, iso: ISODate, today: ISODate = tod
   // A routine in the loop this app runs has no weekday of its own, whichever segment is running
   // (#1913): its old fixed-week days would otherwise come back beside the rotation.
   const loop = loopIds(S)
-  const weekday = ([] as string[]).concat(S.week![wd as Weekday] || []).filter(id => S.routines.some(r => r.id === id) && !loop.has(id))
+  const routines = S.routines || []
+  const byId = new Map(routines.map(r => [r.id, r]))
+  // Single-day routines anchored to `iso` (e.g. trainer or athlete date-specific edits)
+  const daySpecific = routines.filter(r => r && !loop.has(r.id) && r.schedule?.repeat === false && r.schedule?.date === iso)
+  const replacedIds = new Set(daySpecific.map(r => r.schedule?.forRoutineId).filter(Boolean) as string[])
+  const weekday = ([] as string[]).concat(S.week?.[wd as Weekday] || []).filter(id => {
+    const r = byId.get(id)
+    if (!r || loop.has(id) || replacedIds.has(id)) return false
+    if (r.schedule) {
+      if (r.schedule.repeat === false) return r.schedule.date === iso
+      if (r.schedule.date && iso < r.schedule.date) return false
+      if (r.schedule.until && iso > r.schedule.until) return false
+    }
+    return true
+  })
+  const seen = new Set(weekday)
+  const scheduled = [...weekday, ...daySpecific.map(r => r.id).filter(id => !seen.has(id))]
   const q = pin === 'open' ? ov : queueNext(S, iso, today)
   // The planner's weekday pointers stay hidden on the queue's day even when it has no session for
   // it (every remaining one pinned to another day): those sessions have their days.
-  const own = q || queueLiveOn(S, iso, today) ? weekday.filter(id => !S.queue!.ids.includes(id)) : weekday
+  const own = q || queueLiveOn(S, iso, today) ? scheduled.filter(id => !S.queue!.ids.includes(id)) : scheduled
   return q ? [q, ...own] : own
 }
 /**
