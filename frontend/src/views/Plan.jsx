@@ -43,15 +43,12 @@ import { routineSources } from '../lib/session-routines.js'
 // train). The last one you looked at comes back: a per-device convenience, never synced, so it
 // lives in this browser's storage and not in S.
 export const PLAN_VIEW_KEY = 'gym_plan_view'
-
 export const PLAN_CAL_VIEW_KEY = 'gym_plan_cal_view'
 const readView = () => {
   try { return localStorage.getItem(PLAN_VIEW_KEY) === 'routines' ? 'routines' : 'schedule' } catch { return 'schedule' }
-  
+}
 const readCalView = () => {
   try { return localStorage.getItem(PLAN_CAL_VIEW_KEY) === 'week' ? 'week' : 'month' } catch { return 'month' }
-}
-
 }
 
 /* Undo for Plan's two removals (v1.3.11). Both go through the store's normal update, so sync
