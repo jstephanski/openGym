@@ -135,6 +135,8 @@ export interface Routine {
   prog?: string
   /** A note for the whole routine, shown at the top of its workouts (lib/routine-note.ts). */
   note?: string
+    /** Optional date-bounded or single-day schedule metadata. */
+  schedule?: { date?: string; repeat?: boolean; until?: string; forRoutineId?: string | null }
   [key: string]: unknown
 }
 
