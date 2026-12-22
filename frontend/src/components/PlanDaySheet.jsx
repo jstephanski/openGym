@@ -6,7 +6,7 @@ import { useUI } from '../store/useUI.js'
 import { uid, exCount, routineCount, fmtDate, exerciseNameText } from '../lib/format.ts'
 import { t, exerciseNameFor, exerciseNameClass } from '../lib/i18n.js'
 import { exOr } from '../lib/exercises.ts'
-import { exLine, cleanupSg, pickedExerciseConfig } from '../lib/history.ts'
+import { exLine, cleanupSg, pickedExerciseConfig, effectiveRoutines } from '../lib/history.ts'
 import { dayPick, setDayPick } from '../lib/day-pick.ts'
 import { glyphOf, DEFAULT_GLYPH } from '../lib/glyphs.js'
 import { mergeSlotEdit } from '../lib/slot-edit.ts'
@@ -19,27 +19,9 @@ import { Thumb } from './Media.jsx'
 import Icon from './Icon.jsx'
 import { Button } from './ui.jsx'
 
-/** All routines scheduled on a given ISO date, respecting dayPlan overrides and single-day routines. */
+/** All routines scheduled on a given ISO date — delegates to effectiveRoutines so Home and Plan always match. */
 export function routinesForDate(state, iso) {
-  if (state.dayPlan?.[iso] === 'rest') return []
-  const picked = dayPick(state, iso)
-  if (picked.length) return picked.map(id => state.routines.find(x => x.id === id)).filter(Boolean)
-  const wd = new Date(iso + 'T12:00:00').getDay()
-  const daySpecific = (state.routines || []).filter(r => r && r.schedule?.repeat === false && r.schedule?.date === iso)
-  const replacedIds = new Set(daySpecific.map(r => r.schedule?.forRoutineId).filter(Boolean))
-  const weekly = [].concat(state.week?.[wd] || [])
-    .map(id => state.routines.find(x => x.id === id))
-    .filter(r => {
-      if (!r || replacedIds.has(r.id)) return false
-      if (r.schedule) {
-        if (r.schedule.repeat === false) return r.schedule.date === iso
-        if (r.schedule.date && iso < r.schedule.date) return false
-        if (r.schedule.until && iso > r.schedule.until) return false
-      }
-      return true
-    })
-  const seen = new Set(weekly.map(r => r.id))
-  return [...weekly, ...daySpecific.filter(r => !seen.has(r.id))]
+  return effectiveRoutines(state, iso)
 }
 
 /** True when editing `routineId` directly would affect other dates/weeks besides `iso`. */
@@ -244,6 +226,10 @@ export function PlanDaySheet({ iso, nav, close }) {
     })
   }
 
+  const startWorkout = r => {
+    close()
+    import('./StartSheets.jsx').then(m => m.startOrPreview([r.id]))
+  }
   return <>
     <h3>{dateLabel}</h3>
     <p className="intg-lead" style={{ marginBottom: 12 }}>
@@ -262,6 +248,7 @@ export function PlanDaySheet({ iso, nav, close }) {
             </div>
           </div>
           <div className="row" style={{ gap: 4, alignItems: 'center', flexShrink: 0 }}>
+              {r.ex.length > 0 && <Button size="sm" variant="primary" icon="play" onClick={() => startWorkout(r)}>{t('Start')}</Button>}
             <Button size="sm" variant="tinted" icon="plus" onClick={() => addExerciseToRoutine(r)}>{t('Add exercise')}</Button>
             <button type="button" className="iconbtn" aria-label={t('Full workout editor')} title={t('Full workout editor')} onClick={() => openFullEditor(r, false)}>
               <Icon name="pencil" />
