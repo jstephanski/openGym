@@ -28,11 +28,11 @@ async function copyText(s, toast) {
 }
 
 /** A code, shown once, big and as a QR, with copy and share. */
-export function CodeCard({ code, link, expires, uses, onShare }) {
+export function CodeCard({ code, link, expires, uses }) {
   const toast = useUI(s => s.toast)
   const ref = useRef(null)
   useEffect(() => { renderQrToCanvas(ref.current, link).catch(() => {}) }, [link])
-  const share = () => (onShare ? onShare() : (navigator.share ? navigator.share({ text: link }).catch(() => {}) : copyText(link, toast)))
+  const share = () => (navigator.share ? navigator.share({ text: link }).catch(() => {}) : copyText(link, toast))
   return <div className="tr-code">
     <canvas ref={ref} className="qr-canvas tr-qr" aria-label={t('QR code for {0}', code)} role="img" />
     <div className="tr-code-v" aria-live="polite">{code}</div>
@@ -82,71 +82,14 @@ export function InviteSheet({ overview, close }) {
 export function GymCodeSheet({ gym, close }) {
   const toast = useUI(s => s.toast)
   const [made, setMade] = useState(null)
-  const [sharing, setSharing] = useState(false)
-  const [unique, setUnique] = useState(null)
-  const [minting, setMinting] = useState(false)
-  const [phone, setPhone] = useState('')
   useEffect(() => { makeGymCode(gym.id).then(setMade).catch(e => { toast(trainerError(e)); close() }) }, [])
-  const mintUnique = () => {
-    setMinting(true)
-    makeGymCode(gym.id, { maxUses: 1, days: 30 })
-      .then(setUnique)
-      .catch(e => toast(trainerError(e)))
-      .finally(() => setMinting(false))
-  }
-  const openShare = () => {
-    setSharing(true)
-    if (!unique && !minting) mintUnique()
-  }
-  if (sharing) {
-    const smsBody = unique ? t('Add me as your coach! Tap this link to create your openGym account: {0}', unique.link) : ''
-    const cleanedPhone = phone.replace(/[^+\d]/g, '')
-    const smsHref = unique ? `sms:${cleanedPhone}?&body=${encodeURIComponent(smsBody)}` : ''
-    const textClient = () => {
-      if (!smsHref) return
-      const a = document.createElement('a')
-      a.href = smsHref
-      a.click()
-    }
-    const nativeShare = () => {
-      if (!unique) return
-      navigator.share({ title: t('Add me as your coach!'), text: smsBody, url: unique.link }).catch(() => {})
-    }
-    return <>
-      <h3>{t('Text a unique link')}</h3>
-      <p className="intg-lead">{t('This unique link works once. When your client opens it, they will be prompted to create their account and you will automatically be their trainer.')}</p>
-      {unique ? <>
-        <div className="tr-code" style={{ padding: '12px 0' }}>
-          <div className="tr-code-v" aria-live="polite">{unique.code}</div>
-          <div className="tr-tile-s">{t('1 unique use')} · {t('Valid until {0}', fmtDate(new Date(unique.expires).toISOString().slice(0, 10)))}</div>
-          <div className="dim small" style={{ wordBreak: 'break-all', marginTop: 6, padding: '0 8px' }}>{unique.link}</div>
-        </div>
-        <div className="intg-field" style={{ margin: '6px 0 12px' }}>
-          <label className="intg-label" htmlFor="tr-sms-phone">{t('Client phone number (optional)')}</label>
-          <TextField id="tr-sms-phone" type="tel" inputMode="tel" autoComplete="tel" value={phone} onChange={e => setPhone(e.target.value)} placeholder={t('(555) 123-4567')} />
-        </div>
-        <Button variant="primary" icon="chat" onClick={textClient}>{t('Text link to client')}</Button>
-        <div style={{ height: 8 }} />
-        <div className="tr-code-a">
-          <Button size="sm" variant="tinted" icon="copy" onClick={() => copyText(unique.link, toast)}>{t('Copy unique link')}</Button>
-          {typeof navigator !== 'undefined' && navigator.share && <Button size="sm" variant="tinted" icon="share" onClick={nativeShare}>{t('More…')}</Button>}
-          <Button size="sm" variant="tinted" icon="reset" disabled={minting} onClick={mintUnique}>{t('New link')}</Button>
-        </div>
-        <div style={{ height: 10 }} />
-      </> : <p className="muted small">{t('Creating unique link…')}</p>}
-      <Button variant="tinted" icon="qr" onClick={() => setSharing(false)}>{t('Back to QR code')}</Button>
-      <div style={{ height: 8 }} />
-      <Button onClick={close}>{t('Done')}</Button>
-    </>
-  }
   return <>
     <h3>{t('Join {0}', gym.name)}</h3>
     <p className="intg-lead">{t('Share this QR code or link with your athletes. Whoever scans it joins {0} and connects with you as their trainer.', gym.name)}</p>
-    {made ? <CodeCard code={made.code} link={made.link} expires={made.expires} uses={made.maxUses} onShare={openShare} /> : <p className="muted small">{t('Loading…')}</p>}
+    {made ? <CodeCard code={made.code} link={made.link} expires={made.expires} uses={made.maxUses} /> : <p className="muted small">{t('Loading…')}</p>}
     <Button onClick={close}>{t('Done')}</Button>
   </>
 }
-
 /** Assign one of my routines to `members` ({ member, levels }[]), optionally onto a weekday. */
 export function AssignSheet({ members, close, done, initialDate }) {
   const toast = useUI(s => s.toast)
