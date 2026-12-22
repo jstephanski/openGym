@@ -2,7 +2,8 @@ import { useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useStore } from '../store/useStore.js'
 import { useUI } from '../store/useUI.js'
-import { DAYN, DAYS, weekOrder, weekStartOf, uid, exCount, routineCount, todayISO, fmtDate } from '../lib/format.ts'
+import { DAYN, DAYS, weekOrder, weekStartOf, uid, exCount, routineCount, todayISO, isoOf, fmtDate, exerciseNameText } from '../lib/format.ts'
+import { exOr } from '../lib/exercises.ts'
 import { t } from '../lib/i18n.js'
 import { nameIn, said } from '../lib/a11y-name.js'
 import {
@@ -42,8 +43,15 @@ import { routineSources } from '../lib/session-routines.js'
 // train). The last one you looked at comes back: a per-device convenience, never synced, so it
 // lives in this browser's storage and not in S.
 export const PLAN_VIEW_KEY = 'gym_plan_view'
+
+export const PLAN_CAL_VIEW_KEY = 'gym_plan_cal_view'
 const readView = () => {
   try { return localStorage.getItem(PLAN_VIEW_KEY) === 'routines' ? 'routines' : 'schedule' } catch { return 'schedule' }
+  
+const readCalView = () => {
+  try { return localStorage.getItem(PLAN_CAL_VIEW_KEY) === 'week' ? 'week' : 'month' } catch { return 'month' }
+}
+
 }
 
 /* Undo for Plan's two removals (v1.3.11). Both go through the store's normal update, so sync
@@ -219,7 +227,12 @@ function newRoutine(update, nav) {
 
 function Schedule({ S, update, nav, mode }) {
   const [editLoop, setEditLoop] = useState(false)
-  const [month, setMonth] = useState(() => todayISO().slice(0, 7))
+  const [calView, setCalViewState] = useState(readCalView)
+  const setCalView = v => {
+    setCalViewState(v)
+    try { localStorage.setItem(PLAN_CAL_VIEW_KEY, v) } catch {}
+  }
+  const [focusDate, setFocusDate] = useState(() => todayISO())
   const [dragInfo, setDragInfo] = useState(null)
   const [dragOverIso, setDragOverIso] = useState(null)
   /* The rotation editor. What it shows is the live pass when there is one, otherwise the saved
@@ -341,11 +354,17 @@ function Schedule({ S, update, nav, mode }) {
   }
 
   const shiftMonth = delta => {
-    const [y, m] = month.split('-').map(Number)
-    const d = new Date(y, m - 1 + delta, 1)
-    setMonth(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`)
+    const [y, m] = focusDate.slice(0, 7).split('-').map(Number)
+    const d = new Date(y, m - 1 + delta, 1, 12)
+    setFocusDate(isoOf(d))
+  }
+  const shiftWeek = delta => {
+    const d = new Date(focusDate + 'T12:00:00')
+    d.setDate(d.getDate() + delta * 7)
+    setFocusDate(isoOf(d))
   }
 
+  const month = focusDate.slice(0, 7)
   const [mYear, mNum] = month.split('-').map(Number)
   const firstOfMonth = new Date(mYear, mNum - 1, 1)
   const monthLabel = firstOfMonth.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })
@@ -359,6 +378,22 @@ function Schedule({ S, update, nav, mode }) {
     calCells.push({ day, iso: `${month}-${String(day).padStart(2, '0')}` })
   }
   while (calCells.length % 7 !== 0) calCells.push(null)
+
+  const focusD = new Date(focusDate + 'T12:00:00')
+  const focusOffset = calOrder.indexOf(focusD.getDay())
+  const weekStartDate = new Date(focusD)
+  weekStartDate.setDate(focusD.getDate() - (focusOffset < 0 ? 0 : focusOffset))
+  const weekDays = Array.from({ length: 7 }, (_, i) => {
+    const d = new Date(weekStartDate)
+    d.setDate(weekStartDate.getDate() + i)
+    return { d, day: d.getDate(), dow: d.getDay(), iso: isoOf(d) }
+  })
+  const weekEndDate = weekDays[6].d
+  const weekLabel = weekStartDate.getFullYear() !== weekEndDate.getFullYear()
+    ? `${weekStartDate.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })} – ${weekEndDate.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}`
+    : weekStartDate.getMonth() !== weekEndDate.getMonth()
+      ? `${weekStartDate.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })} – ${weekEndDate.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}`
+      : `${weekStartDate.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })} – ${weekEndDate.getDate()}, ${weekEndDate.getFullYear()}`
 
   // One weekday: what is on it at a glance, and a tap to change it (dayAssignSheet picks one
   // routine, several for a combined day, or a rest day).
@@ -416,14 +451,124 @@ function Schedule({ S, update, nav, mode }) {
 
     {mode === 'week' ? <>
       <div className="card plan-calendar" style={{ padding: 12, marginTop: 12 }}>
+        <div className="row between" style={{ alignItems: 'center', marginBottom: 8, gap: 8, flexWrap: 'wrap' }}>
+          <h4 className="sec" style={{ margin: 0 }}>{calView === 'week' ? weekLabel : monthLabel}</h4>
+          <Segmented className="seg-inline" value={calView} onChange={setCalView}
+            options={[{ value: 'week', label: t('Week') }, { value: 'month', label: t('Month') }]} />
+        </div>
         <div className="row between" style={{ alignItems: 'center', marginBottom: 10, gap: 8 }}>
-          <h4 className="sec" style={{ margin: 0 }}>{monthLabel}</h4>
+          <span className="small dim">{t('Tap any day to view or edit its workout')}</span>
           <div className="row" style={{ gap: 4, alignItems: 'center' }}>
-            <Button size="sm" variant="tinted" aria-label={t('Previous month')} onClick={() => shiftMonth(-1)}>&lt;</Button>
-            <Button size="sm" variant="plain" onClick={() => setMonth(today.slice(0, 7))}>{t('Today')}</Button>
-            <Button size="sm" variant="tinted" aria-label={t('Next month')} onClick={() => shiftMonth(1)}>&gt;</Button>
+            <Button size="sm" variant="tinted" aria-label={calView === 'week' ? t('Previous week') : t('Previous month')} onClick={() => (calView === 'week' ? shiftWeek(-1) : shiftMonth(-1))}>&lt;</Button>
+            <Button size="sm" variant="plain" onClick={() => setFocusDate(today)}>{t('Today')}</Button>
+            <Button size="sm" variant="tinted" aria-label={calView === 'week' ? t('Next week') : t('Next month')} onClick={() => (calView === 'week' ? shiftWeek(1) : shiftMonth(1))}>&gt;</Button>
           </div>
         </div>
+        {calView === 'week' ? <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          {weekDays.map(({ iso, dow }) => {
+            const isToday = iso === today
+            const isOver = dragOverIso === iso
+            const isRest = S.dayPlan?.[iso] === 'rest'
+            const dayList = routinesForDate(S, iso)
+            return (
+              <div
+                key={iso}
+                data-iso={iso}
+                onClick={() => openDateMenu(iso)}
+                onDragOver={ev => { ev.preventDefault(); if (dragOverIso !== iso) setDragOverIso(iso) }}
+                onDragLeave={() => { if (dragOverIso === iso) setDragOverIso(null) }}
+                onDrop={ev => {
+                  ev.preventDefault()
+                  setDragOverIso(null)
+                  let info = dragInfo
+                  if (!info) {
+                    try { info = JSON.parse(ev.dataTransfer.getData('text/plain')) } catch {}
+                  }
+                  if (info) moveWorkoutDate(info.routineId, info.fromIso, iso)
+                  setDragInfo(null)
+                }}
+                style={{
+                  padding: '10px 12px',
+                  borderRadius: 10,
+                  cursor: 'pointer',
+                  border: isOver
+                    ? '1.5px solid var(--acc, #2563eb)'
+                    : isToday
+                      ? '1.5px solid var(--acc, #2563eb)'
+                      : '1px solid var(--sep, rgba(128,128,128,0.22))',
+                  background: isOver
+                    ? 'color-mix(in srgb, var(--acc, #2563eb) 14%, transparent)'
+                    : isToday
+                      ? 'color-mix(in srgb, var(--acc, #2563eb) 6%, transparent)'
+                      : 'var(--bg2, transparent)',
+                }}
+              >
+                <div className="row between" style={{ alignItems: 'center', gap: 8, marginBottom: dayList.length ? 6 : 0 }}>
+                  <div className="row" style={{ alignItems: 'center', gap: 6 }}>
+                    <span style={{ fontWeight: 700, fontSize: 13, color: isToday ? 'var(--acc, #2563eb)' : undefined }}>
+                      {fmtDate(iso, true)}
+                    </span>
+                    {isToday && <span className="tag acc" style={{ fontSize: 10 }}>{t('Today')}</span>}
+                  </div>
+                  <div className="row" style={{ alignItems: 'center', gap: 6 }}>
+                    {dayList.length > 0 && <MiniBodyMap routines={dayList} body={S.body} />}
+                    <Icon name="chevronRight" className="chev" />
+                  </div>
+                </div>
+                {dayList.length ? <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  {dayList.map((r, rIdx) => {
+                    const names = (r.ex || []).slice(0, 3).map(e => exerciseNameText(exOr(e.id))).filter(Boolean)
+                    const extra = (r.ex || []).length - names.length
+                    return (
+                      <button
+                        key={r.id + '-' + rIdx}
+                        type="button"
+                        draggable
+                        onDragStart={ev => {
+                          const payload = { routineId: r.id, fromIso: iso }
+                          setDragInfo(payload)
+                          try {
+                            ev.dataTransfer.effectAllowed = 'move'
+                            ev.dataTransfer.setData('text/plain', JSON.stringify(payload))
+                          } catch {}
+                        }}
+                        onDragEnd={() => { setDragInfo(null); setDragOverIso(null) }}
+                        onClick={ev => { ev.stopPropagation(); openDateMenu(iso) }}
+                        style={{
+                          width: '100%',
+                          border: 'none',
+                          borderRadius: 8,
+                          padding: '6px 8px',
+                          textAlign: 'left',
+                          cursor: 'pointer',
+                          background: 'color-mix(in srgb, var(--acc, #2563eb) 12%, transparent)',
+                          color: 'inherit',
+                        }}
+                      >
+                        <div className="row between" style={{ alignItems: 'center', gap: 6 }}>
+                          <div className="row" style={{ alignItems: 'center', gap: 6, minWidth: 0 }}>
+                            <Icon name={glyphOf(r.emoji)} />
+                            <span style={{ fontWeight: 600, fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{r.name}</span>
+                          </div>
+                          <span className="small dim" style={{ flexShrink: 0 }}>{exCount((r.ex || []).length)}</span>
+                        </div>
+                        {names.length > 0 && (
+                          <div className="small dim" style={{ marginTop: 3, fontSize: 11, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                            {names.join(' · ')}{extra > 0 ? ` +${extra}` : ''}
+                          </div>
+                        )}
+                      </button>
+                    )
+                  })}
+                </div> : (
+                  <div className="small dim" style={{ marginTop: 2 }}>
+                    {isRest ? t('Rest day') : t('Rest day · Tap to add a workout')}
+                  </div>
+                )}
+              </div>
+            )
+          })}
+        </div> : <>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, minmax(0, 1fr))', gap: 4, marginBottom: 4 }}>
           {calOrder.map(d => (
             <div key={d} className="small dim" style={{ textAlign: 'center', fontWeight: 600, fontSize: 11, padding: '2px 0' }}>
@@ -444,7 +589,7 @@ function Schedule({ S, update, nav, mode }) {
                 key={iso}
                 data-iso={iso}
                 onClick={() => openDateMenu(iso)}
-            onDragOver={ev => { ev.preventDefault(); if (dragOverIso !== iso) setDragOverIso(iso) }}
+                onDragOver={ev => { ev.preventDefault(); if (dragOverIso !== iso) setDragOverIso(iso) }}
                 onDragLeave={() => { if (dragOverIso === iso) setDragOverIso(null) }}
                 onDrop={ev => {
                   ev.preventDefault()
@@ -462,7 +607,7 @@ function Schedule({ S, update, nav, mode }) {
                   padding: 4,
                   borderRadius: 8,
                   cursor: 'pointer',
-              border: isOver
+                  border: isOver
                     ? '1.5px solid var(--acc, #2563eb)'
                     : isToday
                       ? '1.5px solid var(--acc, #2563eb)'
@@ -543,6 +688,7 @@ function Schedule({ S, update, nav, mode }) {
             )
           })}
         </div>
+        </>
       </div>
 
       <h4 className="sec">{t('Weekly defaults')}</h4>
