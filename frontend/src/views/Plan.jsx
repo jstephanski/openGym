@@ -310,8 +310,10 @@ function Schedule({ S, update, nav, mode }) {
     const picked = dayPick(state, iso)
     if (picked.length) return picked.map(id => state.routines.find(x => x.id === id)).filter(Boolean)
     const wd = new Date(iso + 'T12:00:00').getDay()
-    return [].concat(state.week?.[wd] || []).map(id => state.routines.find(x => x.id === id)).filter(r => {
-      if (!r) return false
+    const daySpecific = (state.routines || []).filter(r => r && r.schedule?.repeat === false && r.schedule?.date === iso)
+    const replacedIds = new Set(daySpecific.map(r => r.schedule?.forRoutineId).filter(Boolean))
+    const weekly = [].concat(state.week?.[wd] || []).map(id => state.routines.find(x => x.id === id)).filter(r => {
+      if (!r || replacedIds.has(r.id)) return false
       if (r.schedule) {
         if (r.schedule.repeat === false) return r.schedule.date === iso
         if (r.schedule.date && iso < r.schedule.date) return false
@@ -319,6 +321,8 @@ function Schedule({ S, update, nav, mode }) {
       }
       return true
     })
+    const seen = new Set(weekly.map(r => r.id))
+    return [...weekly, ...daySpecific.filter(r => !seen.has(r.id))]
   }
 
   const moveWorkoutDate = (routineId, fromIso, toIso) => {
@@ -333,44 +337,7 @@ function Schedule({ S, update, nav, mode }) {
   }
 
   const openDateMenu = iso => {
-    const isOverridden = S.dayPlan?.[iso] != null
-    menuSheet({
-      title: fmtDate(iso, true),
-      items: [
-        {
-          icon: 'plus',
-          label: t('New Workout'),
-          onClick: () => {
-            const r = { id: uid(), name: t('New workout'), emoji: DEFAULT_GLYPH, ex: [] }
-            update(s => {
-              s.routines.push(r)
-              const cur = routinesForDate(s, iso).map(x => x.id)
-              setDayPick(s, iso, [...cur, r.id])
-            })
-            nav('/plan/r/' + r.id)
-          },
-        },
-        ...S.routines.map(r => ({
-          icon: glyphOf(r.emoji),
-          label: r.name,
-          sub: exCount(r.ex.length),
-          onClick: () => update(s => {
-            const cur = routinesForDate(s, iso).map(x => x.id)
-            setDayPick(s, iso, [...cur, r.id])
-          }),
-        })),
-        {
-          icon: 'moon',
-          label: t('Rest day'),
-          onClick: () => update(s => { setDayPick(s, iso, 'rest') }),
-        },
-        ...(isOverridden ? [{
-          icon: 'reset',
-          label: t('Reset to weekly default'),
-          onClick: () => update(s => { setDayPick(s, iso, null) }),
-        }] : []),
-      ],
-    })
+    import('../components/PlanDaySheet.jsx').then(m => m.openPlanDaySheet(iso, nav))
   }
 
   const shiftMonth = delta => {
@@ -476,7 +443,8 @@ function Schedule({ S, update, nav, mode }) {
               <div
                 key={iso}
                 data-iso={iso}
-                onDragOver={ev => { ev.preventDefault(); if (dragOverIso !== iso) setDragOverIso(iso) }}
+                onClick={() => openDateMenu(iso)}
+            onDragOver={ev => { ev.preventDefault(); if (dragOverIso !== iso) setDragOverIso(iso) }}
                 onDragLeave={() => { if (dragOverIso === iso) setDragOverIso(null) }}
                 onDrop={ev => {
                   ev.preventDefault()
@@ -493,7 +461,8 @@ function Schedule({ S, update, nav, mode }) {
                   minWidth: 0,
                   padding: 4,
                   borderRadius: 8,
-                  border: isOver
+                  cursor: 'pointer',
+              border: isOver
                     ? '1.5px solid var(--acc, #2563eb)'
                     : isToday
                       ? '1.5px solid var(--acc, #2563eb)'
@@ -547,7 +516,7 @@ function Schedule({ S, update, nav, mode }) {
                       } catch {}
                     }}
                     onDragEnd={() => { setDragInfo(null); setDragOverIso(null) }}
-                    onClick={ev => { ev.stopPropagation(); nav('/plan/r/' + r.id) }}
+                    onClick={ev => { ev.stopPropagation(); openDateMenu(iso) }}
                     style={{
                       width: '100%',
                       border: 'none',
