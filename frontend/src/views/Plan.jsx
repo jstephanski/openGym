@@ -688,7 +688,7 @@ function Schedule({ S, update, nav, mode }) {
             )
           })}
         </div>
-        </>
+        </>}
       </div>
 
       <h4 className="sec">{t('Weekly defaults')}</h4>
