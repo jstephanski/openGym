@@ -1807,12 +1807,16 @@ const passwordRoutes = {
     const created = new Date().toISOString();
     const user = { id: crypto.randomBytes(12).toString('base64url'), name, created, pw: { h, set: created }, ...(email ? { email } : {}) };
     if (inv) { user.invitedBy = inv.code; inv.usedBy = user.id; inv.usedAt = created; }
-    if (orgInv) { user.invitedBy = code; org.consumeCode(code); }
+    const orgCodeRow = orgInv || (code ? org.findCode(code) : null);
+    if (orgCodeRow) { user.invitedBy = code; org.consumeCode(code); }
     claimFirstAdmin(req, user);
     db.users.push(user);
     saveDb();
-    try { org.enrollUserToDefaultGym(user.id); } catch (e) { console.error('auto-enroll', e); }
-    audit(req, 'auth.register.ok', { user, msg: inv ? inv.code + ' · password' : (orgInv ? code + ' · password' : 'password') });
+    try {
+      if (orgCodeRow) org.enrollFromCode(user.id, orgCodeRow);
+      else org.enrollUserToDefaultGym(user.id);
+    } catch (e) { console.error('auto-enroll', e); }
+    audit(req, 'auth.register.ok', { user, msg: inv ? inv.code + ' · password' : (orgCodeRow ? code + ' · password' : 'password') });
     json(res, 200, { user: publicUser(user) }, { 'Set-Cookie': sessionCookie(user) });
   },
 
@@ -2805,7 +2809,8 @@ const routes = {
     }
     const user = { id: c.uid, name: c.name, created: new Date().toISOString() };
     if (invite) { user.invitedBy = invite.code; invite.usedBy = user.id; invite.usedAt = user.created; }
-    if (orgInvite) { user.invitedBy = c.code; org.consumeCode(c.code); }
+    const orgCodeRow = orgInvite || (c.code ? org.findCode(c.code) : null);
+    if (orgCodeRow) { user.invitedBy = c.code; org.consumeCode(c.code); }
     claimFirstAdmin(req, user);
     db.users.push(user);
     db.creds.push({
@@ -2817,8 +2822,11 @@ const routes = {
       created: user.created, lastUsed: user.created
     });
     saveDb();
-    try { org.enrollUserToDefaultGym(user.id); } catch (e) { console.error('auto-enroll', e); }
-    audit(req, 'auth.register.ok', { user, msg: invite ? invite.code : (orgInvite ? c.code : null) });
+    try {
+      if (orgCodeRow) org.enrollFromCode(user.id, orgCodeRow);
+      else org.enrollUserToDefaultGym(user.id);
+    } catch (e) { console.error('auto-enroll', e); }
+    audit(req, 'auth.register.ok', { user, msg: invite ? invite.code : (orgCodeRow ? c.code : null) });
     json(res, 200, { user: publicUser(user) }, { 'Set-Cookie': sessionCookie(user) });
   },
 
