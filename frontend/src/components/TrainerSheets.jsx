@@ -395,7 +395,18 @@ export function DayWorkoutSheet({ member, routine, date, customEx = [], allRouti
   const [folderOpen, setFolderOpen] = useState(false)
   const [busy, setBusy] = useState(false)
 
-  const resolveEx = e => customEx.find(c => String(c.id) === String(e.id)) || ownCustomEx.find(c => String(c.id) === String(e.id)) || exOr(e.id)
+  const resolveEx = e => {
+    const own = ownCustomEx.find(c => String(c.id) === String(e.id))
+    if (own) return { ...own, custom: true }
+    const fromMember = customEx.find(c => String(c.id) === String(e.id))
+    if (fromMember) {
+      const wantName = String(fromMember.name || fromMember.n || '').trim().toLowerCase()
+      const byName = wantName && ownCustomEx.find(c => String(c.name || c.n || '').trim().toLowerCase() === wantName)
+      if (byName) return { ...byName, id: fromMember.id, custom: true }
+      return fromMember
+    }
+    return exOr(e.id)
+  }
   const exLabel = e => {
     const resolved = resolveEx(e)
     return (!resolved?.missing && (resolved.name || resolved.n)) || e.name || exName(e.id, customEx) || exName(e.id, ownCustomEx) || String(e.id)
