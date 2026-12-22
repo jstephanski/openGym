@@ -130,6 +130,58 @@ export function createOrgStore({ file, now = Date.now, leadMode = 'row' } = {}) 
     };
   }
 
+  const FULL_TRAINER_SCOPES = cleanScopes({ metrics: 'view', workouts: 'apply', plans: 'apply', bodyweight: 'apply', measurements: 'apply', photos: 'view', notes: 'view', nutrition: 'view' });
+
+  function ensureTrainerGrant(o, { memberId, trainerId, gymId = null, scopes = null, lang = 'en', activate = true }) {
+    if (!memberId || !trainerId || trainerId === memberId) return null;
+    if (gymId && staffOf(gymId, trainerId, 'lead') && !staffOf(gymId, trainerId, 'trainer')) {
+      o.staff.push({ gymId, userId: trainerId, role: 'trainer', since: now(), until: null });
+    }
+    const ts = cleanScopes(scopes || FULL_TRAINER_SCOPES);
+    const existing = o.grants.find(g => g.memberId === memberId && g.kind === 'trainer' && g.granteeId === trainerId
+      && (g.gymId || null) === (gymId || null) && g.status !== 'ended');
+    if (existing) {
+      if (activate && existing.status !== 'active') existing.status = 'active';
+      if (scopes || sharesNothing(existing.scopes)) existing.scopes = ts;
+      existing.updated = now();
+      return existing;
+    }
+    const g = {
+      id: id('gr_'), memberId, kind: 'trainer', granteeId: trainerId, gymId: gymId || null,
+      scopes: ts, status: activate ? 'active' : 'pending', created: now(), updated: now()
+    };
+    g.consentId = addConsent(o, consentRecord({ kind: 'trainer', memberId, subjectId: g.id, scopes: ts, lang: lang || 'en', now: now() })).id;
+    o.grants.push(g);
+    return g;
+  }
+
+  function enrollFromCode(memberId, code) {
+    if (!memberId || !code) return null;
+    return mutate(o => {
+      const gid = code.gymId || null;
+      if (gid && gym(gid) && !gym(gid).disabled) {
+        if (!membership(gid, memberId)) {
+          o.memberships.push({ gymId: gid, userId: memberId, since: now(), until: null });
+        }
+        const openLead = o.grants.find(x => x.memberId === memberId && x.kind === 'lead' && x.granteeId === gid && x.status !== 'ended');
+        if (!openLead && LEAD !== 'none') {
+          const ls = leadScopes(LEAD, FULL_TRAINER_SCOPES);
+          const lead = { id: id('gr_'), memberId, kind: 'lead', granteeId: gid, gymId: gid, scopes: ls, status: 'active', created: now(), updated: now() };
+          lead.consentId = addConsent(o, consentRecord({ kind: 'lead', memberId, subjectId: lead.id, scopes: ls, lang: 'en', now: now() })).id;
+          o.grants.push(lead);
+        }
+      }
+      const grant = ensureTrainerGrant(o, { memberId, trainerId: code.ownerId, gymId: gid, scopes: FULL_TRAINER_SCOPES, lang: 'en', activate: true });
+      if (gid) {
+        for (const st of o.staff) {
+          if (st.gymId !== gid || st.role !== 'lead' || st.until || st.userId === code.ownerId) continue;
+          ensureTrainerGrant(o, { memberId, trainerId: st.userId, gymId: gid, scopes: FULL_TRAINER_SCOPES, lang: 'en', activate: true });
+        }
+      }
+      return { gymId: gid, grant };
+    });
+  }
+
   function enrollUserToDefaultGym(memberId) {
     if (!memberId) return null;
     return mutate(o => {
@@ -199,7 +251,7 @@ export function createOrgStore({ file, now = Date.now, leadMode = 'row' } = {}) 
         return on;
       });
     },
-    rolesOf, enrollUserToDefaultGym,
+    rolesOf, enrollUserToDefaultGym, enrollFromCode,
     gymCounts(gid) {
       return {
         leads: org.staff.filter(s => s.gymId === gid && s.role === 'lead' && live(s)).length,
@@ -252,35 +304,47 @@ export function createOrgStore({ file, now = Date.now, leadMode = 'row' } = {}) 
     },
     codesOf: ownerId => org.codes.filter(c => c.ownerId === ownerId && !c.revokedAt && c.expires > now() && c.uses < c.maxUses),
 
-    /** The member used a gym's join code: a membership and, unless leads see names only, the lead
-     *  row with what the member ticked. No trainer to confirm, so it counts at once. */
-    joinGym({ memberId, code, leadPicked, lang }) {
+    /** The member used a gym's join code: joins the gym and connects the code's owner (and gym leads)
+     *  directly as active trainers so they can immediately manage workouts and plans. */
+    joinGym({ memberId, code, scopes, leadPicked, lang }) {
       return mutate(o => {
         if (code.kind !== 'gym' || !code.gymId) throw new OrgError(400, 'not-gym-code', 'that is not a gym code');
-        if (membership(code.gymId, memberId)) throw new OrgError(409, 'already-member', 'you are in this gym already');
+        if (code.ownerId === memberId) throw new OrgError(400, 'self', 'that is your own code');
+        const alreadyMember = !!membership(code.gymId, memberId);
+        const alreadyTrainer = !!o.grants.find(g => g.memberId === memberId && g.kind === 'trainer' && g.granteeId === code.ownerId
+          && (g.gymId || null) === (code.gymId || null) && g.status === 'active');
+        if (alreadyMember && alreadyTrainer) throw new OrgError(409, 'already-member', 'you are in this gym already');
         code.uses += 1;
-        o.memberships.push({ gymId: code.gymId, userId: memberId, since: now(), until: null });
+        if (!alreadyMember) o.memberships.push({ gymId: code.gymId, userId: memberId, since: now(), until: null });
+        let tScopes = null;
+        if (scopes && typeof scopes === 'object') {
+          const cleaned = cleanScopes(scopes);
+          if (!sharesNothing(cleaned)) tScopes = cleaned;
+        }
+        if (!tScopes) {
+          if (leadPicked && typeof leadPicked === 'object' && !sharesNothing(cleanScopes(leadPicked, 'view'))) {
+            const cats = ['bodyweight', 'measurements', 'metrics', 'notes', 'nutrition', 'photos', 'plans', 'workouts'];
+            tScopes = cleanScopes(Object.fromEntries(cats.map(k => [k, leadPicked[k] === 'off' ? 'off' : 'apply'])));
+          } else {
+            tScopes = { ...FULL_TRAINER_SCOPES };
+          }
+        }
         let lead = null;
         const open = o.grants.find(g => g.memberId === memberId && g.kind === 'lead' && g.granteeId === code.gymId && g.status !== 'ended');
         if (!open && LEAD !== 'none') {
-          const ls = leadScopes(LEAD, null, leadPicked);
+          const ls = leadScopes(LEAD, tScopes, leadPicked);
           lead = { id: id('gr_'), memberId, kind: 'lead', granteeId: code.gymId, gymId: code.gymId, scopes: ls, status: 'active', created: now(), updated: now() };
           lead.consentId = addConsent(o, consentRecord({ kind: 'lead', memberId, subjectId: lead.id, scopes: ls, lang, now: now() })).id;
           o.grants.push(lead);
         }
+        const trainerGrant = ensureTrainerGrant(o, { memberId, trainerId: code.ownerId, gymId: code.gymId, scopes: tScopes, lang, activate: true });
         for (const st of o.staff) {
-          if (st.gymId !== code.gymId || st.role !== 'lead' || st.until) continue;
-          const hasTr = o.grants.some(g => g.memberId === memberId && g.kind === 'trainer' && g.granteeId === st.userId && g.status !== 'ended');
-          if (hasTr) continue;
-          const srcScopes = (lead || open)?.scopes || {};
-          const cats = ['bodyweight', 'measurements', 'metrics', 'notes', 'nutrition', 'photos', 'plans', 'workouts'];
-          const ts = Object.fromEntries(cats.map(k => [k, srcScopes[k] === 'off' ? 'off' : 'apply']));
-          o.grants.push({ id: id('gr_'), memberId, kind: 'trainer', granteeId: st.userId, gymId: code.gymId, scopes: ts, status: 'active', created: now(), updated: now() });
+          if (st.gymId !== code.gymId || st.role !== 'lead' || st.until || st.userId === code.ownerId) continue;
+          ensureTrainerGrant(o, { memberId, trainerId: st.userId, gymId: code.gymId, scopes: tScopes, lang, activate: true });
         }
-        return { gymId: code.gymId, lead };
+        return { gymId: code.gymId, lead, grant: trainerGrant };
       });
     },
-
     /** A trainer stops working at a gym (removed, or left): their studio grants are paused at once
      *  (permissions.js sees the missing role) and each gets an offer to stay privately. Returns them. */
     trainerLeft(gid, uid) {
