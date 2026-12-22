@@ -31,9 +31,46 @@ async function copyWithToast(s, toast, label = t('Copied')) {
   toast(await writeClipboard(s) ? label : s)
 }
 
+function ShareLinkSheet({ title, text, link, close }) {
+  const toast = useUI(s => s.toast)
+  const body = `${text} ${link}`.trim()
+  const openUri = uri => {
+    const a = document.createElement('a')
+    a.href = uri
+    a.click()
+    close()
+  }
+  const openExternal = url => {
+    window.open(url, '_blank', 'noopener,noreferrer')
+    close()
+  }
+  const copy = async () => {
+    await copyWithToast(link, toast, t('Link copied to clipboard'))
+    close()
+  }
+  return <>
+    <h3>{t('Share link')}</h3>
+    <p className="intg-lead" style={{ wordBreak: 'break-all' }}>{link}</p>
+    <Section>
+      <Row icon="chat" iconTint="var(--green)" title={t('Messages')} subtitle={t('Send via SMS or iMessage')} accessory="chevron"
+        onClick={() => openUri(`sms:?&body=${encodeURIComponent(body)}`)} />
+      <Row icon="chat" iconTint="#25D366" title={t('WhatsApp')} subtitle={t('Send via WhatsApp')} accessory="chevron"
+        onClick={() => openExternal(`https://wa.me/?text=${encodeURIComponent(body)}`)} />
+      <Row icon="globe" iconTint="var(--red)" title={t('Gmail')} subtitle={t('Compose in Gmail')} accessory="chevron"
+        onClick={() => openExternal(`https://mail.google.com/mail/?view=cm&fs=1&su=${encodeURIComponent(title)}&body=${encodeURIComponent(body)}`)} />
+      <Row icon="share" iconTint="var(--blue)" title={t('Mail')} subtitle={t('Open default mail app')} accessory="chevron"
+        onClick={() => openUri(`mailto:?subject=${encodeURIComponent(title)}&body=${encodeURIComponent(body)}`)} />
+      <Row icon="copy" iconTint="var(--indigo)" title={t('Copy link')} subtitle={t('Copy invite link to clipboard')} accessory="chevron"
+        onClick={copy} />
+    </Section>
+    <Button onClick={close}>{t('Cancel')}</Button>
+  </>
+}
+
 /** A code, shown once, big and as a QR, with copy and share. */
 export function CodeCard({ code, link, expires, uses, shareTitle, shareText }) {
   const toast = useUI(s => s.toast)
+  const openSheet = useUI(s => s.openSheet)
   const ref = useRef(null)
   useEffect(() => { renderQrToCanvas(ref.current, link).catch(() => {}) }, [link])
   const share = async () => {
@@ -51,7 +88,7 @@ export function CodeCard({ code, link, expires, uses, shareTitle, shareText }) {
         return
       } catch (e) { if (isShareDismissed(e)) return }
     }
-    await copyWithToast(link, toast, t('Link copied to clipboard'))
+    openSheet(close => <ShareLinkSheet title={title} text={text} link={link} close={close} />)
   }
   return <div className="tr-code">
     <canvas ref={ref} className="qr-canvas tr-qr" aria-label={t('QR code for {0}', code)} role="img" />
