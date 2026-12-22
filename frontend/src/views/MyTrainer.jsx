@@ -107,9 +107,9 @@ function JoinGymSheet({ code, preview, lang, close, done }) {
   }
   if (preview.member) return <><h3>{preview.gym.name}</h3><p className="intg-lead">{hasTrainer ? t('You are already connected with {0}.', preview.trainer.name) : t('You are in this gym already.')}</p><Button onClick={close}>{t('Close')}</Button></>
   return <>
-    <h3>{t('Join {0}?', preview.gym.name)}</h3>
+    <h3>{hasTrainer ? t('Add me as your coach!') : t('Join {0}?', preview.gym.name)}</h3>
     {(hasTrainer || preview.gym.contact) && <p className="intg-lead" style={{ marginBottom: 6 }}>
-      {hasTrainer ? t('Trainer: {0}', preview.trainer.name) : null}
+      {hasTrainer ? t('{0} · Trainer: {1}', preview.gym.name, preview.trainer.name) : null}
       {hasTrainer && preview.gym.contact ? <br /> : null}
       {preview.gym.contact ? t('Responsible: {0}', preview.gym.contact) : null}
     </p>}
