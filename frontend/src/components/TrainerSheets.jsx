@@ -7,6 +7,8 @@ import { useUI } from '../store/useUI.js'
 import { t, exerciseNameFor, exerciseNameClass } from '../lib/i18n.js'
 import { fmtDate, todayISO, weekOrder, weekStartOf, uid, exerciseNameText } from '../lib/format.ts'
 import { renderQrToCanvas } from '../lib/qr.js'
+import { MOBILE } from '../lib/mobile.js'
+import { copyText as writeClipboard } from '../lib/clipboard.js'
 import { assignRoutine, assignOutcome, assignResult, commentOn, makeCode, makeGymCode, sendOps, trainerError, weekdayName, exName } from '../lib/trainer-api.js'
 import { MEASUREMENT_FIELDS } from '../lib/measurements.js'
 import { CATALOGUE, searchExercises, exOr } from '../lib/exercises.ts'
@@ -23,27 +25,44 @@ import Icon from './Icon.jsx'
 import { Thumb } from './Media.jsx'
 import { ExercisePicker, supersetSheet } from '../sheets.jsx'
 
-async function copyText(s, toast) {
-  try { await navigator.clipboard.writeText(s); toast(t('Copied')) } catch { toast(s) }
+const isShareDismissed = e => e?.name === 'AbortError' || /cancel/i.test(String(e?.message || e?.errorMessage || ''))
+
+async function copyWithToast(s, toast, label = t('Copied')) {
+  toast(await writeClipboard(s) ? label : s)
 }
 
 /** A code, shown once, big and as a QR, with copy and share. */
-export function CodeCard({ code, link, expires, uses }) {
+export function CodeCard({ code, link, expires, uses, shareTitle, shareText }) {
   const toast = useUI(s => s.toast)
   const ref = useRef(null)
   useEffect(() => { renderQrToCanvas(ref.current, link).catch(() => {}) }, [link])
-  const share = () => (navigator.share ? navigator.share({ text: link }).catch(() => {}) : copyText(link, toast))
+  const share = async () => {
+    const title = shareTitle || t('Join openGym')
+    const text = shareText || t('Use this link to join me on openGym:')
+    if (MOBILE) {
+      try {
+        const { Share } = await import('@capacitor/share')
+        await Share.share({ title, text, url: link, dialogTitle: title })
+        return
+      } catch (e) { if (isShareDismissed(e)) return }
+    } else if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+      try {
+        await navigator.share({ title, text, url: link })
+        return
+      } catch (e) { if (isShareDismissed(e)) return }
+    }
+    await copyWithToast(link, toast, t('Link copied to clipboard'))
+  }
   return <div className="tr-code">
     <canvas ref={ref} className="qr-canvas tr-qr" aria-label={t('QR code for {0}', code)} role="img" />
     <div className="tr-code-v" aria-live="polite">{code}</div>
     <div className="tr-tile-s">{t('Valid until {0}', fmtDate(new Date(expires).toISOString().slice(0, 10)))}{uses ? ' · ' + t('{0} uses', uses) : ''}</div>
     <div className="tr-code-a">
-      <Button size="sm" variant="tinted" icon="copy" onClick={() => copyText(code, toast)}>{t('Copy code')}</Button>
+      <Button size="sm" variant="tinted" icon="copy" onClick={() => copyWithToast(code, toast, t('Code copied'))}>{t('Copy code')}</Button>
       <Button size="sm" variant="tinted" icon="share" onClick={share}>{t('Share link')}</Button>
     </div>
   </div>
 }
-
 /** "Connect a member": private or for one of the trainer's gyms, one person or a whole class. */
 export function InviteSheet({ overview, close }) {
   const toast = useUI(s => s.toast)
@@ -86,7 +105,7 @@ export function GymCodeSheet({ gym, close }) {
   return <>
     <h3>{t('Join {0}', gym.name)}</h3>
     <p className="intg-lead">{t('Share this QR code or link with your athletes. Whoever scans it joins {0} and connects with you as their trainer.', gym.name)}</p>
-    {made ? <CodeCard code={made.code} link={made.link} expires={made.expires} uses={made.maxUses} /> : <p className="muted small">{t('Loading…')}</p>}
+    {made ? <CodeCard code={made.code} link={made.link} expires={made.expires} uses={made.maxUses}       shareTitle={t('Join {0}', gym.name)}       shareText={t('Join {0} on openGym and connect with your trainer:', gym.name)} /> : <p className="muted small">{t('Loading…')}</p>}
     <Button onClick={close}>{t('Done')}</Button>
   </>
 }
