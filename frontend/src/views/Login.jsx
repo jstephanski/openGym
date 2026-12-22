@@ -14,12 +14,22 @@ import { passwordOn, PasswordRegisterForm, openPasswordSignIn } from '../compone
 import { openDeviceLinkRedeem } from '../components/Passkeys.jsx'
 import { openLostAccess } from '../components/LostAccess.jsx'
 import { oidcOn, oidcOnly, oidcLabel, startWebSignIn, oidcArrival, clearOidcArrival, oidcErrorText } from '../lib/oidc.js'
+import { nav } from '../lib/nav.js'
 
-function RegisterSheet({ close }) {
+function inviteCodeFromUrl() {
+  try {
+    const h = String(window.location.hash || '')
+    const q = h.indexOf('?')
+    const params = new URLSearchParams(q >= 0 ? h.slice(q + 1) : (window.location.search || ''))
+    return (params.get('code') || '').trim().toUpperCase()
+  } catch { return '' }
+}
+
+function RegisterSheet({ close, initialCode = '' }) {
   const { setUser, pushState, pullState, loadConfig } = useStore()
   const config = useStore(s => s.config)
   const [name, setName] = useState('')
-  const [code, setCode] = useState('')
+  const [code, setCode] = useState(initialCode)
   const inviteOnly = !!config?.invite_only
   // A password is offered only where the instance allows it (#118), and is the only choice in a
   // browser that cannot make a passkey. Where both work, the passkey stays the first one.
@@ -37,6 +47,7 @@ function RegisterSheet({ close }) {
     try {
       const u = await passkeyRegister(n, code.trim())
       setUser(u); close()
+      if (code.trim() && String(window.location.hash || '').includes('/settings/trainer')) nav('/home', { replace: true })
       if (hasData(useStore.getState().S)) { await pushState(); useUI.getState().toast(t('Profile created, and this device’s data moved into it')) }
       else { await pullState(); useUI.getState().toast(t('Welcome, {0}', u.name)) }
     } catch (e) { if (e.name !== 'NotAllowedError' && e.name !== 'AbortError') useUI.getState().toast(passkeyError(e, t('Registration failed'))) }
@@ -46,15 +57,18 @@ function RegisterSheet({ close }) {
       value={how} onChange={setHow} />
     <div style={{ height: 12 }} />
   </>
+  const inviteNote = initialCode && <div className="dim small" style={{ marginBottom: 10 }}>{t('Invite code {0} applied. You will be connected with your trainer automatically.', initialCode)}</div>
   if (pwOn && how === 'password') return <>
     <h3>{t('Create your profile')}</h3>
     {choose}
+    {inviteNote}
     <div className="muted small" style={{ marginBottom: 14 }}>{t('Pick a name and a password. You sign in with both.')}</div>
     <PasswordRegisterForm close={close} inviteOnly={inviteOnly} name={name} setName={setName} code={code} setCode={setCode} />
   </>
   return <>
     <h3>{t('Create your profile')}</h3>
     {choose}
+    {inviteNote}
     <div className="muted small" style={{ marginBottom: 14 }}>{t('Pick a name, then confirm with {0}. The passkey lives on your device, so no password needed.', bio())}</div>
     <input ref={ref} className="input" placeholder={t('Your name')} maxLength={40} value={name} onChange={e => setName(e.target.value)} />
     {inviteOnly && <>
@@ -73,11 +87,18 @@ export default function Login() {
   const config = useStore(s => s.config)
   const canGuest = guestAllowed(config)
   const pwOn = passwordOn(config)
-  const register = () => useUI.getState().openSheet(close => <RegisterSheet close={close} />)
+  const urlCode = inviteCodeFromUrl()
+  const register = () => useUI.getState().openSheet(close => <RegisterSheet close={close} initialCode={urlCode} />)
   // Sign in with the identity provider (OIDC): first where the server offers it, the only button
   // with OIDC_ONLY, where passkeys are left for admins one tap further down.
   const sso = oidcOn(config)
   const ssoOnly = oidcOnly(config)
+  const autoOpened = useRef(false)
+  useEffect(() => {
+    if (autoOpened.current || !urlCode || DEMO || ssoOnly || (!webauthnOK() && !pwOn)) return
+    autoOpened.current = true
+    useUI.getState().openSheet(close => <RegisterSheet close={close} initialCode={urlCode} />)
+  }, [urlCode, ssoOnly, pwOn])
   const label = oidcLabel(config)
   const [ssoBack] = useState(() => oidcArrival()?.error || null)
   const [leaving, setLeaving] = useState(false)
