@@ -78,14 +78,14 @@ export function InviteSheet({ overview, close }) {
   </>
 }
 
-/** The gym's join code (gym leads): members join the gym, no trainer involved. */
+/** The gym's join code (gym leads): members join the gym and connect directly with this trainer. */
 export function GymCodeSheet({ gym, close }) {
   const toast = useUI(s => s.toast)
   const [made, setMade] = useState(null)
   useEffect(() => { makeGymCode(gym.id).then(setMade).catch(e => { toast(trainerError(e)); close() }) }, [])
   return <>
     <h3>{t('Join {0}', gym.name)}</h3>
-    <p className="intg-lead">{t('Put it on the front desk. Whoever scans it joins the gym and chooses what you see.')}</p>
+    <p className="intg-lead">{t('Share this QR code or link with your athletes. Whoever scans it joins {0} and connects with you as their trainer.', gym.name)}</p>
     {made ? <CodeCard code={made.code} link={made.link} expires={made.expires} uses={made.maxUses} /> : <p className="muted small">{t('Loading…')}</p>}
     <Button onClick={close}>{t('Done')}</Button>
   </>
