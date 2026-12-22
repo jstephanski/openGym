@@ -30,7 +30,7 @@ export const leaveGymAsTrainer = gymId => post('/api/trainer/leave-gym', { gymId
 
 /* ---------- the gym lead ---------- */
 export const getGym = id => api('/api/gym?' + q({ id, today: todayISO() }))
-export const makeGymCode = (gymId, opts) => post('/api/gym/code', { gymId, ...(opts || {}) })
+export const makeGymCode = gymId => post('/api/gym/code', { gymId })
 export const setGymTrainer = (gymId, user, on) => post('/api/gym/staff', { gymId, user, on })
 
 /* ---------- the member ---------- */
