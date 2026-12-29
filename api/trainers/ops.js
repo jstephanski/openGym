@@ -195,11 +195,20 @@ export function applyOps(S, ops, { by, t, rand = crypto.randomBytes } = {}) {
     const rec = { op: o.op, cat: OP_CATEGORY[o.op], inverse: [], touched: [] };
     switch (o.op) {
       case 'routine.put': {
-        // The same trainer's routine again (a new version of an assigned one) replaces the copy.
+        // Date-scheduled calendar workouts are always distinct entities (never overwrite another day's
+        // workout just because it was copied from the same template sourceId). Only undated template
+        // assignments (no schedule.date and repeat !== false) reuse an existing undated copy by sourceId.
         let id = o.id;
         const origin = o.origin && by ? { ...o.origin, id: String(by.id), by: label.name } : o.origin;
-        if (id == null && origin?.sourceId) {
-          const prev = list(S, 'routines').find(r => r?.origin?.kind === 'trainer' && r.origin.id === origin.id && r.origin.sourceId === origin.sourceId);
+        const isDated = Boolean(o.routine?.schedule?.date) || o.routine?.schedule?.repeat === false;
+        if (id == null && !isDated && origin?.sourceId) {
+          const prev = list(S, 'routines').find(r =>
+            r?.origin?.kind === 'trainer' &&
+            r.origin.id === origin.id &&
+            r.origin.sourceId === origin.sourceId &&
+            !r.schedule?.date &&
+            r.schedule?.repeat !== false
+          );
           if (prev) id = prev.id;
         }
         if (id != null && findIn(S, 'routines', id) < 0) throw new OpError(404, 'no-routine', 'no such routine');
