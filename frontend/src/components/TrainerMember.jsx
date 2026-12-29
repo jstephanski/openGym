@@ -240,10 +240,12 @@ function Workouts({ d, onComment, onEdit, onLog, onMore, more, levels }) {
   </>
 }
 
-function Plan({ d, onAssign, onRemove, onEditDay, onAssignDate, levels }) {
+function Plan({ d, onAssign, onRemove, onEditDay, onAssignDate, onMoveDay, levels }) {
   const p = d.plans
   const today = d.today || todayISO()
   const [month, setMonth] = useState(() => today.slice(0, 7))
+  const [dragInfo, setDragInfo] = useState(null)
+  const [dragOverIso, setDragOverIso] = useState(null)
   const name = id => p.routines.find(r => r.id === id)?.name
   const order = weekOrder(weekStartOf(p))
 
@@ -286,7 +288,7 @@ function Plan({ d, onAssign, onRemove, onEditDay, onAssignDate, levels }) {
 
   return <>
     <div className="tr-card">
-      <div className="tr-card-t" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+      <div className="tr-card-t" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
         <span>{t('Calendar')}</span>
         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
           <button type="button" className="iconbtn" onClick={() => shiftMonth(-1)} aria-label={t('Previous month')}><Icon name="chevronLeft" /></button>
@@ -294,42 +296,78 @@ function Plan({ d, onAssign, onRemove, onEditDay, onAssignDate, levels }) {
           <button type="button" className="iconbtn" onClick={() => shiftMonth(1)} aria-label={t('Next month')}><Icon name="chevronRight" /></button>
         </span>
       </div>
+      {onMoveDay && <div className="small dim" style={{ marginBottom: 8 }}>{t('Drag workouts between days to reschedule, or click to edit.')}</div>}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, minmax(0, 1fr))', gap: 4, textAlign: 'center', fontSize: 11, opacity: 0.7, marginBottom: 4 }}>
         {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map(d => <div key={d}>{t(d)}</div>)}
       </div>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, minmax(0, 1fr))', gap: 4 }}>
         {Array.from({ length: firstWd }, (_, i) => <div key={'pad_' + i} />)}
-        {calDays.map(({ dayNum, iso, items }) => <div key={iso} style={{
-          minHeight: 58,
-          padding: 4,
-          borderRadius: 8,
-          background: 'rgba(255,255,255,0.03)',
-          border: iso === today ? '1px solid var(--acc)' : '1px solid rgba(255,255,255,0.06)',
-          display: 'flex',
-          flexDirection: 'column',
-          gap: 3,
-        }}>
+        {calDays.map(({ dayNum, iso, items }) => {
+          const isOver = dragOverIso === iso
+          return <div key={iso} data-iso={iso}
+            onDragOver={onMoveDay ? ev => { ev.preventDefault(); try { ev.dataTransfer.dropEffect = 'move' } catch {} if (dragOverIso !== iso) setDragOverIso(iso) } : undefined}
+            onDragLeave={onMoveDay ? ev => { if (!ev.currentTarget.contains(ev.relatedTarget) && dragOverIso === iso) setDragOverIso(null) } : undefined}
+            onDrop={onMoveDay ? ev => {
+              ev.preventDefault()
+              setDragOverIso(null)
+              let info = dragInfo
+              if (!info) {
+                try { info = JSON.parse(ev.dataTransfer.getData('text/plain')) } catch {}
+              }
+              setDragInfo(null)
+              if (info && info.fromIso !== iso) {
+                const moved = (p.routines || []).find(x => String(x.id) === String(info.id))
+                if (moved) onMoveDay(moved, info.fromIso, iso)
+              }
+            } : undefined}
+            style={{
+              minHeight: 58,
+              padding: 4,
+              borderRadius: 8,
+              background: isOver ? 'rgba(163, 230, 53, 0.16)' : 'rgba(255,255,255,0.03)',
+              border: isOver ? '1.5px solid var(--acc)' : iso === today ? '1px solid var(--acc)' : '1px solid rgba(255,255,255,0.06)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 3,
+              transition: 'background 0.12s ease, border-color 0.12s ease',
+            }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 11 }}>
             <span style={{ fontWeight: iso === today ? 700 : 500, opacity: iso === today ? 1 : 0.75 }}>{dayNum}</span>
             {onAssignDate && <button type="button" onClick={() => onAssignDate(iso)} aria-label={t('Add workout to {0}', iso)}
               style={{ background: 'none', border: 'none', color: 'var(--acc)', cursor: 'pointer', padding: '0 2px', fontSize: 14, lineHeight: 1 }}>+</button>}
           </div>
-          {items.map(r => <button key={r.id} type="button" disabled={!onEditDay} onClick={() => onEditDay?.(r, iso, p.routines)}
-            title={r.name}
-            style={{
-              background: r.schedule?.repeat === false ? 'rgba(163, 230, 53, 0.22)' : 'rgba(255,255,255,0.1)',
-              color: 'inherit',
-              border: 'none',
-              borderRadius: 4,
-              padding: '2px 4px',
-              fontSize: 10,
-              textAlign: 'left',
-              cursor: onEditDay ? 'pointer' : 'default',
-              overflow: 'hidden',
-              textOverflow: 'ellipsis',
-              whiteSpace: 'nowrap',
-            }}>{r.name}</button>)}
-        </div>)}
+          {items.map(r => {
+            const dragging = dragInfo && String(dragInfo.id) === String(r.id) && dragInfo.fromIso === iso
+            return <button key={r.id} type="button" disabled={!onEditDay && !onMoveDay}
+              draggable={!!onMoveDay}
+              onDragStart={onMoveDay ? ev => {
+                const payload = { id: r.id, fromIso: iso }
+                setDragInfo(payload)
+                try {
+                  ev.dataTransfer.effectAllowed = 'move'
+                  ev.dataTransfer.setData('text/plain', JSON.stringify(payload))
+                } catch {}
+              } : undefined}
+              onDragEnd={onMoveDay ? () => { setDragInfo(null); setDragOverIso(null) } : undefined}
+              onClick={() => onEditDay?.(r, iso, p.routines)}
+              title={onMoveDay ? `${r.name} — ${t('Drag to move or click to edit')}` : r.name}
+              style={{
+                background: r.schedule?.repeat === false ? 'rgba(163, 230, 53, 0.22)' : 'rgba(255,255,255,0.1)',
+                color: 'inherit',
+                border: 'none',
+                borderRadius: 4,
+                padding: '2px 4px',
+                fontSize: 10,
+                textAlign: 'left',
+                cursor: onMoveDay ? 'grab' : onEditDay ? 'pointer' : 'default',
+                opacity: dragging ? 0.45 : 1,
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                whiteSpace: 'nowrap',
+              }}>{r.name}</button>
+          })}
+        </div>
+        })}
       </div>
     </div>
     <div className="tr-card">
@@ -411,7 +449,7 @@ function Activity({ d }) {
  * `d` is a projection (GET /api/trainer/member or /api/sharing/preview). The handlers are optional:
  * without them the view is read-only (the member's preview, a gym lead).
  */
-export default function TrainerMember({ d, onBack, onComment, onEdit, onLog, onAssign, onWeigh, onMeasure, onRemoveRoutine, onEditDay, onAssignDate, onLogVitals, onDisconnect, onMore, more, preview = false }) {
+export default function TrainerMember({ d, onBack, onComment, onEdit, onLog, onAssign, onWeigh, onMeasure, onRemoveRoutine, onEditDay, onAssignDate, onMoveDay, onLogVitals, onDisconnect, onMore, more, preview = false }) {
   const shared = useMemo(() => new Set(d.shared || []), [d])
   const tabs = useMemo(() => [
     { value: 'overview', label: t('Overview') },
@@ -439,7 +477,7 @@ export default function TrainerMember({ d, onBack, onComment, onEdit, onLog, onA
     <div className="tr-pane" key={tab}>
       {tab === 'overview' && <Overview d={d} onLogVitals={onLogVitals} />}
       {tab === 'workouts' && <Workouts d={d} onComment={onComment} onEdit={onEdit} onLog={onLog} onMore={onMore} more={more} levels={levels} />}
-      {tab === 'plan' && d.plans && <Plan d={d} onAssign={onAssign} onRemove={onRemoveRoutine} onEditDay={onEditDay} onAssignDate={onAssignDate} levels={levels} />}
+      {tab === 'plan' && d.plans && <Plan d={d} onAssign={onAssign} onRemove={onRemoveRoutine} onEditDay={onEditDay} onAssignDate={onAssignDate} onMoveDay={onMoveDay} levels={levels} />}
       {tab === 'body' && <Body d={d} onWeigh={onWeigh} onMeasure={onMeasure} levels={levels} />}
       {tab === 'notes' && <Notes d={d} />}
       {tab === 'activity' && <Activity d={d} />}
