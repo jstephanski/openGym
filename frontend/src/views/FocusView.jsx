@@ -34,6 +34,7 @@ import { Button, Stepper } from '../components/ui.jsx'
 import './FocusView.css'
 import { youtubeSearchUrl } from '../lib/youtube.js'
 import { openExternal } from '../components/CustomMedia.jsx'
+import Media from '../components/Media.jsx'
 import { isOn } from '../lib/modules.js'
 import CardioEffortChip from '../components/CardioEffortChip.jsx'
 import EmptyState from '../components/EmptyState.jsx'
@@ -337,6 +338,7 @@ export default function FocusView({
         {set && isFailureSet(set) && <span className="focus-failure" role="img" aria-label={t('Taken to failure')}>{t('F')}</span>}
         <button className="iconbtn" aria-label={t('More')} onClick={openExerciseMenu}><Icon name="more" /></button>
       </header>
+      <Media ex={ex} notes={[entry.target?.notes, entry.target?.note, entry.note].filter(Boolean).join('\n')} key={entry.id} compact minimizable sayAs={exerciseNameText(ex)} />
 
       <div className="focus-context">
         <div className="focus-tags">
