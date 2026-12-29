@@ -115,6 +115,20 @@ test('assigning the same routine again replaces the copy, with its custom exerci
   assert.equal(T.customEx[0].name, 'Mine');
 });
 
+test('assigning the same template routine to different calendar dates creates distinct entities', () => {
+  const S = base();
+  const origin = { kind: 'trainer', id: 'u_marco', sourceId: 'm1' };
+  applyOps(S, [{ op: 'routine.put', routine: { name: 'Crosby 12.29', ex: [{ id: 'bench' }], schedule: { date: '2026-12-29', repeat: false, until: '2026-12-29' } }, origin }], { by, t: 10 });
+  applyOps(S, [{ op: 'routine.put', routine: { name: 'Crosby 12.30', ex: [{ id: 'squat' }], schedule: { date: '2026-12-30', repeat: false, until: '2026-12-30' } }, origin }], { by, t: 20 });
+  const copies = S.routines.filter(r => r.origin?.sourceId === 'm1');
+  assert.equal(copies.length, 2);
+  assert.notEqual(copies[0].id, copies[1].id);
+  assert.equal(copies[0].schedule.date, '2026-12-29');
+  assert.equal(copies[0].name, 'Crosby 12.29');
+  assert.equal(copies[1].schedule.date, '2026-12-30');
+  assert.equal(copies[1].name, 'Crosby 12.30');
+});
+
 test('workout.edit corrects sets in place, labelled, and the undo puts the workout back', () => {
   const S = base();
   S.workouts = [{ id: 'w1', d: '2026-11-03', name: 'Push', start: 1, end: 2, _ts: 5, prs: ['bench'],
