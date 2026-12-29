@@ -3959,6 +3959,12 @@ button.wl-summary{width:100%;padding:0 0 10px;text-align:start;border-radius:var
 .gym-remove .lrow-m{flex:none;align-items:center}
 .youtube-video{width:100%;min-width:0;margin:8px 0}
 .youtube-video iframe{display:block;width:100%;min-height:200px;aspect-ratio:16/9;border:0;border-radius:12px;background:#000}
+.youtube-video .yt-card{flex-direction:column;align-items:stretch;gap:0;padding:0;overflow:hidden}
+.youtube-video .yt-poster{position:relative;display:block;width:100%;aspect-ratio:16/9;background:#000;overflow:hidden}
+.youtube-video .yt-poster img{display:block;width:100%;height:100%;object-fit:cover}
+.youtube-video .yt-play{position:absolute;inset:0;margin:auto;width:54px;height:54px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.68);color:#fff;font-size:1.35rem;box-shadow:0 4px 16px rgba(0,0,0,.4)}
+.youtube-video .yt-time{position:absolute;right:10px;bottom:10px;padding:3px 7px;border-radius:6px;background:rgba(0,0,0,.78);color:#fff;font-size:var(--fs-caption);font-weight:600;font-variant-numeric:tabular-nums}
+.youtube-video .yt-bar{display:flex;align-items:center;gap:12px;padding:10px 14px;width:100%}
 .youtube-actions{display:flex;justify-content:space-between;gap:8px;margin-top:8px}
 .youtube-actions .btn{min-height:44px}
 
