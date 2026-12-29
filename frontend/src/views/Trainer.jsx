@@ -230,6 +230,60 @@ function Detail({ id, entry, onBack, reloadList }) {
     confirmText: t('Disconnect'), danger: true,
     onConfirm: () => dropMember(mine.id).then(() => { toast(t('Disconnected')); reloadList(); nav('/trainer', { replace: true }) }).catch(e => toast(trainerError(e))),
   })
+  const moveWorkoutDay = (r, fromIso, toIso) => {
+    if (!r || !fromIso || !toIso || fromIso === toIso) return
+    const fromWd = new Date(fromIso + 'T12:00:00').getDay()
+    const toWd = new Date(toIso + 'T12:00:00').getDay()
+    const week = d.plans?.week || {}
+    const ops = []
+    const stripMeta = obj => {
+      const out = { ...obj }
+      delete out.id; delete out._by; delete out.origin; delete out._ts; delete out._f; delete out._u
+      return out
+    }
+    if (r.schedule?.repeat === false) {
+      const payload = stripMeta(r)
+      payload.schedule = {
+        ...(r.schedule || {}),
+        date: toIso,
+        repeat: false,
+        until: toIso,
+        forRoutineId: null,
+      }
+      ops.push({ op: 'routine.put', id: r.id, routine: payload })
+      const fromIds = [].concat(week[fromWd] || [])
+      if (fromIds.includes(r.id) && fromWd !== toWd) {
+        ops.push({ op: 'week.set', day: fromWd, ids: fromIds.filter(x => x !== r.id) })
+      }
+    } else {
+      if (fromWd !== toWd) {
+        const fromIds = [].concat(week[fromWd] || []).filter(x => x !== r.id)
+        const toIds = [].concat(week[toWd] || []).filter(x => x !== r.id)
+        ops.push({ op: 'week.set', day: fromWd, ids: fromIds })
+        ops.push({ op: 'week.set', day: toWd, ids: [...toIds, r.id].slice(-4) })
+      }
+      const sched = r.schedule
+      if (sched && ((sched.date && toIso < sched.date) || (sched.until && toIso > sched.until) || (fromWd === toWd && sched.date === fromIso))) {
+        const payload = stripMeta(r)
+        payload.schedule = {
+          ...sched,
+          ...(sched.date && (toIso < sched.date || (fromWd === toWd && sched.date === fromIso)) ? { date: toIso } : {}),
+          ...(sched.until && toIso > sched.until ? { until: toIso } : {}),
+        }
+        ops.push({ op: 'routine.put', id: r.id, routine: payload })
+      }
+    }
+    if (!ops.length) {
+      toast(t('“{0}” is already scheduled on {1}', r.name, toIso))
+      return
+    }
+    sendOps(member.id, ops)
+      .then(x => {
+        toast(x.applied ? t('Moved “{0}” to {1}', r.name, toIso) : t('Sent. {0} decides.', member.name))
+        load()
+      })
+      .catch(e => { toast(trainerError(e)); load() })
+  }
   const safeD = d.plans || levels.plans === 'off' ? d : { ...d, plans: { routines: [], week: {} } }
   return <TrainerMember d={safeD} onBack={onBack} more={more}
     onMore={older}
@@ -246,6 +300,7 @@ function Detail({ id, entry, onBack, reloadList }) {
     onRemoveRoutine={writable('plans') && mine ? removeRoutine : null}
     onEditDay={writable('plans') && mine ? (r, date, allRoutines) => openSheet(close => <DayWorkoutSheet member={member} routine={r} date={date} customEx={d.customEx} allRoutines={allRoutines || d.plans?.routines || []} close={close} done={load} />) : null}
     onAssignDate={writable('plans') && mine ? date => openSheet(close => <AssignSheet members={[asMember]} initialDate={date} close={close} done={load} />) : null}
+    onMoveDay={writable('plans') && mine ? moveWorkoutDay : null}
     onDisconnect={mine?.kind === 'trainer' ? disconnect : null} />
 }
 
