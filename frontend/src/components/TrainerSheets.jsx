@@ -152,7 +152,7 @@ export function GymCodeSheet({ gym, close }) {
 }
 
 /** Assign one of my routines to `members` ({ member, levels }[]), optionally onto a weekday. */
-export function AssignSheet({ members, close, done, initialDate }) {
+export function AssignSheet({ members, close, done, initialDate, onNewForDate }) {
   const toast = useUI(s => s.toast)
   const S = useStore(s => s.S)
   const routines = (S.routines || []).filter(r => r && r.ex?.length)
@@ -181,9 +181,13 @@ export function AssignSheet({ members, close, done, initialDate }) {
   }
   if (!routines.length) return <><h3>{t('Assign a routine')}</h3>
     <p className="intg-lead">{t('Build the routine in your own Plan tab first. It goes out as a copy, yours stays yours.')}</p>
+    {onNewForDate && <><Button variant="primary" icon="plus" onClick={() => { close(); onNewForDate(date) }}>{t('Create new workout for {0}', date || todayISO())}</Button><div style={{ height: 8 }} /></>}
     <Button onClick={close}>{t('Close')}</Button></>
   return <>
     <h3>{t('Assign a routine')}</h3>
+    {onNewForDate && <div style={{ marginBottom: 12 }}>
+      <Button variant="tinted" icon="plus" onClick={() => { close(); onNewForDate(date) }}>{t('Create new blank workout for {0}', date || todayISO())}</Button>
+    </div>}
     <Section>
       <SelectRow icon="dumbbell" iconTint="var(--acc)" title={t('Routine')} value={rid} options={routines.map(r => ({ value: r.id, label: r.name }))} onChange={setRid} />
       <Row icon="calendar" iconTint="var(--orange)" title={<label htmlFor="tr-date">{t('Date')}</label>} subtitle={pickedDay != null ? weekdayName(pickedDay) : t('Not on a day')}>
@@ -390,6 +394,7 @@ export function DayWorkoutSheet({ member, routine, date, customEx = [], allRouti
   const toast = useUI(s => s.toast)
   const S = useStore(s => s.S)
   const ownCustomEx = useStore(s => s.S?.customEx) || []
+  const [targetDate, setTargetDate] = useState(() => date || todayISO())
   const [name, setName] = useState(() => routine?.name || t('New Workout'))
   const [note, setNote] = useState(() => (routine ? routineNoteOf(routine) : ''))
   const [prog, setProg] = useState(() => routine?.prog || profileRule(S))
@@ -516,17 +521,17 @@ export function DayWorkoutSheet({ member, routine, date, customEx = [], allRouti
       delete copy._k
       return copy
     })
-    const isDayOnly = routine && routine.schedule?.date === date && routine.schedule?.repeat === false
+    const isSameDayEntity = routine && routine.schedule?.date === targetDate && routine.schedule?.repeat === false
     const payload = {
       ...(routine || {}),
       name: (overrideName ?? name).trim() || routine?.name || t('New Workout'),
       ex: cleanEx,
       prog,
       schedule: {
-        date,
+        date: targetDate,
         repeat: false,
-        until: date,
-        forRoutineId: isDayOnly ? (routine.schedule?.forRoutineId || null) : (routine?.id || null),
+        until: targetDate,
+        forRoutineId: isSameDayEntity ? (routine.schedule?.forRoutineId || null) : (routine && targetDate === date ? (routine.id || null) : null),
       },
     }
     setRoutineNote(payload, note)
@@ -546,12 +551,12 @@ export function DayWorkoutSheet({ member, routine, date, customEx = [], allRouti
     if (!ex.length) return
     setBusy(true)
     const payload = buildPayload()
-    const isDayOnly = routine && routine.schedule?.date === date && routine.schedule?.repeat === false
-    const putOp = isDayOnly
+    const isSameDayEntity = routine && routine.schedule?.date === targetDate && routine.schedule?.repeat === false
+    const putOp = isSameDayEntity
       ? { op: 'routine.put', id: routine.id, routine: payload }
       : { op: 'routine.put', routine: payload, origin: { kind: 'trainer', id: 'self' } }
     sendOps(member.id, [putOp])
-      .then(() => { toast(t('Saved for {0}', date)); close(); done?.() })
+      .then(() => { toast(t('Saved for {0}', targetDate)); close(); done?.() })
       .catch(e => { setBusy(false); toast(trainerError(e)) })
   }
 
@@ -560,7 +565,7 @@ export function DayWorkoutSheet({ member, routine, date, customEx = [], allRouti
     setBusy(true)
     const copyName = (name.trim() || routine?.name || t('New Workout')) + ' (' + t('Copy') + ')'
     const copyPayload = buildPayload(copyName)
-    copyPayload.schedule = { date, repeat: false, until: date, forRoutineId: null }
+    copyPayload.schedule = { date: targetDate, repeat: false, until: targetDate, forRoutineId: null }
     sendOps(member.id, [{ op: 'routine.put', routine: copyPayload, origin: { kind: 'trainer', id: 'self' } }])
       .then(() => { toast(t('Workout copied')); setBusy(false); done?.() })
       .catch(e => { setBusy(false); toast(trainerError(e)) })
@@ -580,7 +585,11 @@ export function DayWorkoutSheet({ member, routine, date, customEx = [], allRouti
   const usedFolders = foldersOf(allRoutines)
 
   return <>
-    <h3>{routine ? t('Edit workout · {0}', date) : t('New Workout · {0}', date)}</h3>
+    <h3>{routine ? t('Edit workout · {0}', targetDate) : t('New Workout · {0}', targetDate)}</h3>
+    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 10 }}>
+      <label htmlFor="dw-date" className="muted small">{t('Date')}</label>
+      <input id="dw-date" type="date" className="tr-date-in" value={targetDate} onChange={ev => { if (ev.target.value) setTargetDate(ev.target.value) }} />
+    </div>
     <label style={{ display: 'block', marginBottom: 4 }} className="muted small">{t('Workout name')}</label>
     <input className="input" aria-label={t('Workout name')} value={name} onChange={e => setName(e.target.value)}
       style={{ fontWeight: 600, fontSize: 'var(--fs-title3)', letterSpacing: '-.021em', marginBottom: 10 }} />
@@ -687,7 +696,7 @@ export function DayWorkoutSheet({ member, routine, date, customEx = [], allRouti
     </div>
 
     <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
-      <Button variant="primary" disabled={busy || !ex.length} onClick={save}>{routine ? t('Save for {0} only', date) : t('New Workout')}</Button>
+      <Button variant="primary" disabled={busy || !ex.length} onClick={save}>{routine && routine.schedule?.date === targetDate && routine.schedule?.repeat === false ? t('Save for {0} only', targetDate) : t('Save as new workout for {0}', targetDate)}</Button>
       <Button variant="plain" onClick={close}>{t('Cancel')}</Button>
     </div>
   </>
