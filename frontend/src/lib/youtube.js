@@ -18,6 +18,25 @@ export function youtubeId(value) {
   } catch { return null }
 }
 
+// Parse a YouTube timestamp (?t=176s, ?t=2m56s, ?start=176, #t=45s) into integer seconds (> 0), or 0.
+export function youtubeStart(value) {
+  if (!youtubeId(value)) return 0
+  try {
+    const url = new URL(/^https?:\/\//i.test(value) ? value : 'https://' + value)
+    const raw = (url.searchParams.get('t') || url.searchParams.get('start') || (/^#t=([^&]+)/i.exec(url.hash)?.[1] || '')).trim()
+    if (!raw) return 0
+    let sec = 0
+    if (/^\d+s?$/i.test(raw)) {
+      sec = parseInt(raw, 10)
+    } else {
+      const m = /^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?$/i.exec(raw)
+      if (!m || (!m[1] && !m[2] && !m[3])) return 0
+      sec = (parseInt(m[1] || '0', 10) * 3600) + (parseInt(m[2] || '0', 10) * 60) + parseInt(m[3] || '0', 10)
+    }
+    return Number.isInteger(sec) && sec > 0 && sec <= 86400 ? sec : 0
+  } catch { return 0 }
+}
+
 export function youtubeLinks(notes = '') {
   return [...new Map((String(notes).match(/https?:\/\/[^\s<>";]+/g) || [])
     .map(url => [youtubeId(url), url]).filter(([id]) => id)).values()]
