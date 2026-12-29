@@ -49,9 +49,23 @@ export default function TrainingCalendar({ S, update, nav, embedded = false }) {
   const moveWorkoutDate = (routineId, fromIso, toIso) => {
     if (!routineId || !fromIso || !toIso || fromIso === toIso) return
     update(s => {
-      const fromIds = effectiveRoutines(s, fromIso).map(r => r.id).filter(id => id !== routineId)
+      const r = (s.routines || []).find(x => x && x.id === routineId)
+      if (r && r.schedule?.repeat === false && r.schedule?.date === fromIso) {
+        r.schedule = { ...r.schedule, date: toIso, until: toIso, forRoutineId: null }
+        if (s.dayPlan?.[fromIso] !== undefined) {
+          const left = effectiveRoutines(s, fromIso).map(x => x.id).filter(id => id !== routineId)
+          setDayPick(s, fromIso, left.length ? left : null)
+        }
+        if (s.dayPlan?.[toIso] === 'rest') setDayPick(s, toIso, null)
+        else if (s.dayPlan?.[toIso] !== undefined) {
+          const toIds = effectiveRoutines(s, toIso).map(x => x.id)
+          setDayPick(s, toIso, toIds.includes(routineId) ? toIds : [...toIds, routineId])
+        }
+        return
+      }
+      const fromIds = effectiveRoutines(s, fromIso).map(x => x.id).filter(id => id !== routineId)
       setDayPick(s, fromIso, fromIds.length ? fromIds : 'rest')
-      const toIds = effectiveRoutines(s, toIso).map(r => r.id)
+      const toIds = effectiveRoutines(s, toIso).map(x => x.id)
       setDayPick(s, toIso, toIds.includes(routineId) ? toIds : [...toIds, routineId])
     })
     useUI.getState().toast(t('Moved “{0}” to {1}', routineOf(routineId)?.name || t('Workout'), fmtDate(toIso, true)))
@@ -105,7 +119,7 @@ export default function TrainingCalendar({ S, update, nav, embedded = false }) {
         options={[{ value: 'week', label: t('Week') }, { value: 'month', label: t('Month') }]} />
     </div>
     <div className="row between" style={{ alignItems: 'center', marginBottom: 10, gap: 8 }}>
-      <span className="small dim">{t('Tap any day to view or edit its workout')}</span>
+      <span className="small dim">{t('Drag workouts between days, or tap any day to view or edit')}</span>
       <div className="row" style={{ gap: 4, alignItems: 'center' }}>
         <Button size="sm" variant="tinted" aria-label={calView === 'week' ? t('Previous week') : t('Previous month')} onClick={() => (calView === 'week' ? shiftWeek(-1) : shiftMonth(-1))}>&lt;</Button>
         <Button size="sm" variant="plain" onClick={() => setFocusDate(today)}>{t('Today')}</Button>
@@ -124,8 +138,8 @@ export default function TrainingCalendar({ S, update, nav, embedded = false }) {
             key={iso}
             data-iso={iso}
             onClick={() => openDay(iso)}
-            onDragOver={ev => { ev.preventDefault(); if (dragOverIso !== iso) setDragOverIso(iso) }}
-            onDragLeave={() => { if (dragOverIso === iso) setDragOverIso(null) }}
+            onDragOver={ev => { ev.preventDefault(); try { ev.dataTransfer.dropEffect = 'move' } catch {} if (dragOverIso !== iso) setDragOverIso(iso) }}
+            onDragLeave={ev => { if (!ev.currentTarget.contains(ev.relatedTarget) && dragOverIso === iso) setDragOverIso(null) }}
             onDrop={ev => {
               ev.preventDefault()
               setDragOverIso(null)
@@ -240,8 +254,8 @@ export default function TrainingCalendar({ S, update, nav, embedded = false }) {
               key={iso}
               data-iso={iso}
               onClick={() => openDay(iso)}
-              onDragOver={ev => { ev.preventDefault(); if (dragOverIso !== iso) setDragOverIso(iso) }}
-              onDragLeave={() => { if (dragOverIso === iso) setDragOverIso(null) }}
+              onDragOver={ev => { ev.preventDefault(); try { ev.dataTransfer.dropEffect = 'move' } catch {} if (dragOverIso !== iso) setDragOverIso(iso) }}
+              onDragLeave={ev => { if (!ev.currentTarget.contains(ev.relatedTarget) && dragOverIso === iso) setDragOverIso(null) }}
               onDrop={ev => {
                 ev.preventDefault()
                 setDragOverIso(null)
