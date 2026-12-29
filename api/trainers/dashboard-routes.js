@@ -289,7 +289,7 @@ export function dashboardRoutes({ json, readBody, userById, audit, org, perms, l
         ...customs.map(exercise => ({ op: 'custom.put', exercise })),
         ...exMedias,
         { op: 'routine.put', routine, origin: origin_ },
-        ...(day != null ? [{ op: 'week.add', day }] : []),
+        ...(repeat !== false && day != null ? [{ op: 'week.add', day }] : []),
       ];
       const message = text(body.message, 300);
       const by = label(user);
