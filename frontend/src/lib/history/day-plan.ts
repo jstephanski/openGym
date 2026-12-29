@@ -54,6 +54,7 @@ export function effectiveRoutineIds(S: State, iso: ISODate, today: ISODate = tod
     if (!r || loop.has(id) || replacedIds.has(id)) return false
     if (r.schedule) {
       if (r.schedule.repeat === false) return r.schedule.date === iso
+      if (Array.isArray(r.schedule.skipDates) && r.schedule.skipDates.includes(iso)) return false
       if (r.schedule.date && iso < r.schedule.date) return false
       if (r.schedule.until && iso > r.schedule.until) return false
     }
