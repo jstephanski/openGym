@@ -19,6 +19,7 @@ import { circuitLine, modeName, MODE_HINT } from '../lib/circuit-copy.js'
 import { ROUTINE_POLICIES, POLICY_NAME, POLICY_DESC, profileRule } from '../lib/progression.ts'
 import { ROUTINE_NOTE_MAX, routineNoteOf, setRoutineNote } from '../lib/routine-note.ts'
 import { cleanFolder, foldersOf, FOLDER_MAX } from '../lib/routine-folders.js'
+import { useListReorder, moved } from '../lib/use-list-reorder.js'
 import { Section, Row, SelectRow, Switch, Button, TextArea, TextField, NumberField, SearchField, Check } from './ui.jsx'
 import DateField from './DateField.jsx'
 import Icon from './Icon.jsx'
@@ -100,6 +101,7 @@ export function CodeCard({ code, link, expires, uses, shareTitle, shareText }) {
     </div>
   </div>
 }
+
 /** "Connect a member": private or for one of the trainer's gyms, one person or a whole class. */
 export function InviteSheet({ overview, close }) {
   const toast = useUI(s => s.toast)
@@ -142,10 +144,13 @@ export function GymCodeSheet({ gym, close }) {
   return <>
     <h3>{t('Join {0}', gym.name)}</h3>
     <p className="intg-lead">{t('Share this QR code or link with your athletes. Whoever scans it joins {0} and connects with you as their trainer.', gym.name)}</p>
-    {made ? <CodeCard code={made.code} link={made.link} expires={made.expires} uses={made.maxUses}       shareTitle={t('Join {0}', gym.name)}       shareText={t('Join {0} on openGym and connect with your trainer:', gym.name)} /> : <p className="muted small">{t('Loading…')}</p>}
+    {made ? <CodeCard code={made.code} link={made.link} expires={made.expires} uses={made.maxUses}
+      shareTitle={t('Join {0}', gym.name)}
+      shareText={t('Join {0} on openGym and connect with your trainer:', gym.name)} /> : <p className="muted small">{t('Loading…')}</p>}
     <Button onClick={close}>{t('Done')}</Button>
   </>
 }
+
 /** Assign one of my routines to `members` ({ member, levels }[]), optionally onto a weekday. */
 export function AssignSheet({ members, close, done, initialDate }) {
   const toast = useUI(s => s.toast)
@@ -390,10 +395,20 @@ export function DayWorkoutSheet({ member, routine, date, customEx = [], allRouti
   const [prog, setProg] = useState(() => routine?.prog || profileRule(S))
   const [folder, setFolder] = useState(() => routine?.folder || '')
   const [deload, setDeload] = useState(() => routine?.excludeFromProgression === true)
-  const [ex, setEx] = useState(() => (routine?.ex || []).map(e => ({ ...e })))
+  const keySeq = useRef(0)
+  const stampKey = item => ({ ...item, _k: item._k || 'k' + (++keySeq.current) })
+  const [ex, setEx] = useState(() => (routine?.ex || []).map(stampKey))
   const [picking, setPicking] = useState(false)
   const [folderOpen, setFolderOpen] = useState(false)
   const [busy, setBusy] = useState(false)
+
+  const reorder = useListReorder(ex.length, (from, to) => {
+    setEx(prev => {
+      const next = moved(prev.map(x => ({ ...x })), from, to)
+      cleanupSg(next)
+      return next
+    })
+  })
 
   const resolveEx = e => {
     const own = ownCustomEx.find(c => String(c.id) === String(e.id))
@@ -498,6 +513,7 @@ export function DayWorkoutSheet({ member, routine, date, customEx = [], allRouti
     const cleanEx = ex.map(e => {
       const copy = { ...e }
       delete copy._isNewCustom
+      delete copy._k
       return copy
     })
     const isDayOnly = routine && routine.schedule?.date === date && routine.schedule?.repeat === false
@@ -554,7 +570,7 @@ export function DayWorkoutSheet({ member, routine, date, customEx = [], allRouti
     return <ExercisePicker
       title={t('Add exercise')}
       onPick={picked => {
-        setEx(list => [...list, { id: picked.id, name: picked.name || picked.n || String(picked.id), ...pickedExerciseConfig(picked.id, undefined, S) }])
+        setEx(list => [...list, stampKey({ id: picked.id, name: picked.name || picked.n || String(picked.id), ...pickedExerciseConfig(picked.id, undefined, S) })])
         setPicking(false)
       }}
       close={() => setPicking(false)}
@@ -605,12 +621,14 @@ export function DayWorkoutSheet({ member, routine, date, customEx = [], allRouti
       <h4 className="sec">{t('Exercises')}</h4>
       <Button size="sm" variant="tinted" icon="plus" onClick={() => setPicking(true)}>{t('Add exercise')}</Button>
     </div>
+    {ex.length > 1 && <div className="small dim" style={{ margin: '-4px 2px 8px' }}>{t('Drag the handle to reorder exercises.')}</div>}
 
-    {ex.length ? <div className="list routine-list">
+    {ex.length ? <div className="list routine-list" ref={reorder.listRef}>
       {ex.map((e, i) => {
         const resolved = resolveEx(e)
         const linkedPrev = i > 0 && e.sg && ex[i - 1].sg === e.sg
-        return <div key={e.id + '_' + i} className="routine-drag-row">
+        const rowKey = e._k || (e.id + '_' + i)
+        return <div key={rowKey} className="routine-drag-row" data-reorder-row data-reorder-key={rowKey} style={reorder.rowStyle(i)} {...reorder.press(i)}>
           {unitFirst.has(i) && (() => {
             const meta = supersetMeta(ex, unitOf.get(i))
             return <button type="button" className="ss-label ss-label-btn" onClick={() => editSuperset(i)} title={t('Name and rest of this superset')}>
@@ -624,6 +642,8 @@ export function DayWorkoutSheet({ member, routine, date, customEx = [], allRouti
           })()}
           <div className={'tr-card tr-edit-ex' + (inSS.has(i) ? ' in-ss' : '')} style={{ padding: 10 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 8 }}>
+              {ex.length > 1 && <button type="button" className="reorder-grip" style={{ display: 'grid', marginInlineStart: -4 }}
+                aria-label={t('Move {0}', exLabel(e))} title={t('Drag to reorder')} {...reorder.handle(i)}><Icon name="grip" /></button>}
               {ssPos.has(i) && <span className="ss-pos" aria-label={t('Superset position {0}', ssPos.get(i))}>{ssPos.get(i)}</span>}
               <Thumb ex={resolved} />
               <div style={{ flex: 1, minWidth: 0 }}>
