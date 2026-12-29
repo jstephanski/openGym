@@ -11,17 +11,27 @@ import { platformNow } from '../lib/platform-now.js'
 //
 // The iPhone app opens the video in YouTube instead: its page origin is capacitor://localhost,
 // which can't send a referrer at all.
-export default function YouTubeVideo({ videoId, compact, mini }) {
+function fmtStart(sec) {
+  const h = Math.floor(sec / 3600)
+  const m = Math.floor((sec % 3600) / 60)
+  const s = sec % 60
+  return h > 0
+    ? `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
+    : `${m}:${String(s).padStart(2, '0')}`
+}
+
+export default function YouTubeVideo({ videoId, start = 0, compact, mini }) {
   const [playing, setPlaying] = useState(false)
   const inline = platformNow() !== 'ios'
+  const sec = Number.isInteger(start) && start > 0 ? start : 0
   const open = e => {
     e.stopPropagation()
-    window.open('https://www.youtube.com/watch?v=' + videoId, '_blank', 'noopener,noreferrer')
+    window.open('https://www.youtube.com/watch?v=' + videoId + (sec ? '&t=' + sec + 's' : ''), '_blank', 'noopener,noreferrer')
   }
   return <div className={'youtube-video' + (compact ? ' compact' : '')} data-swipe-ignore>
     {playing ? <>
       <iframe title={t('Watch video') + ' · YouTube'}
-        src={'https://www.youtube-nocookie.com/embed/' + videoId + '?autoplay=1&playsinline=1'}
+        src={'https://www.youtube-nocookie.com/embed/' + videoId + '?autoplay=1&playsinline=1' + (sec ? '&start=' + sec : '')}
         allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowFullScreen
         referrerPolicy="strict-origin-when-cross-origin" />
       <div className="youtube-actions">
@@ -31,7 +41,7 @@ export default function YouTubeVideo({ videoId, compact, mini }) {
     </> : <button type="button" className={'exlink-card' + (mini ? ' mini' : '')}
       onClick={e => { if (inline) { e.stopPropagation(); setPlaying(true) } else open(e) }}>
       <span className="exlink-icon"><Icon name="play" /></span>
-      <span className="exlink-meta"><span className="exlink-title">{t('Watch video')}</span>
+      <span className="exlink-meta"><span className="exlink-title">{t('Watch video')}{sec ? ' · ' + fmtStart(sec) : ''}</span>
         {!mini && <span className="exlink-sub">{inline ? t('Plays from YouTube, and only once you tap') : t('Opens in YouTube')}</span>}</span>
       <Icon name="chevronRight" className="exlink-arr" />
     </button>}
