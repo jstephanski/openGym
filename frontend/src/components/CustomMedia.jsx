@@ -103,10 +103,14 @@ const reducedMotion = () => {
 export function CustomThumb({ ex }) {
   const m = mediaOf(ex)
   const link = m ? null : cleanUrl(ex?.url)
+  const yt = link ? youtubeId(link) : null
+  const ytThumb = yt ? `https://i.ytimg.com/vi/${yt}/mqdefault.jpg` : null
   const poster = useMediaUrl(m?.poster || null)
   const [broken, setBroken] = useState(null)
-  if (poster.url && broken !== poster.url) {
-    return <img className="thumb" loading="lazy" decoding="async" draggable={false} src={poster.url} alt="" onError={() => setBroken(poster.url)} />
+  const src = (poster.url && broken !== poster.url) ? poster.url
+    : (ytThumb && broken !== ytThumb) ? ytThumb : null
+  if (src) {
+    return <img className="thumb" loading="lazy" decoding="async" draggable={false} src={src} alt="" onError={() => setBroken(src)} />
   }
   const icon = m?.kind === 'video' || (link && linkKind(link) === 'video') ? 'play' : link ? 'link' : 'dumbbell'
   return <div className="thumb thumb-x"><Icon name={icon} /></div>
