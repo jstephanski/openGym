@@ -256,7 +256,9 @@ export function applyOps(S, ops, { by, t, rand = crypto.randomBytes } = {}) {
         const exVal = { ...noMedia(o.exercise), ...(isMap(o.exercise.media) ? { media: clone(o.exercise.media) } : {}) };
         if (idx >= 0) {
           const prev = S.customEx[idx];
-          if (exVal.media && (!prev.media || prev._by?.id === label?.id)) {
+          const hasRich = Boolean(exVal.media || exVal.url);
+          const prevRich = Boolean(prev.media || prev.url);
+          if (hasRich && (!prevRich || prev._by?.id === label?.id)) {
             rec.inverse.push({ list: 'customEx', key: o.exercise.id, value: clone(prev) });
             putEntry(S, 'customEx', o.exercise.id, { ...prev, ...exVal, ...(label ? { _by: label } : {}) }, t);
             rec.summary = { kind: o.op, name: o.exercise.name };
