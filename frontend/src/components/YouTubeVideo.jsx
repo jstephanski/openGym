@@ -22,12 +22,14 @@ function fmtStart(sec) {
 
 export default function YouTubeVideo({ videoId, start = 0, compact, mini }) {
   const [playing, setPlaying] = useState(false)
+  const [posterErr, setPosterErr] = useState(false)
   const inline = platformNow() !== 'ios'
   const sec = Number.isInteger(start) && start > 0 ? start : 0
   const open = e => {
     e.stopPropagation()
     window.open('https://www.youtube.com/watch?v=' + videoId + (sec ? '&t=' + sec + 's' : ''), '_blank', 'noopener,noreferrer')
   }
+  const poster = 'https://i.ytimg.com/vi/' + videoId + '/hqdefault.jpg'
   return <div className={'youtube-video' + (compact ? ' compact' : '')} data-swipe-ignore>
     {playing ? <>
       <iframe title={t('Watch video') + ' · YouTube'}
@@ -38,12 +40,24 @@ export default function YouTubeVideo({ videoId, start = 0, compact, mini }) {
         <button type="button" className="btn sm" onClick={e => { e.stopPropagation(); setPlaying(false) }}>{t('Close')}</button>
         <button type="button" className="btn sm" onClick={open}>{t('Open link')} · YouTube</button>
       </div>
-    </> : <button type="button" className={'exlink-card' + (mini ? ' mini' : '')}
+    </> : mini ? <button type="button" className="exlink-card mini"
       onClick={e => { if (inline) { e.stopPropagation(); setPlaying(true) } else open(e) }}>
       <span className="exlink-icon"><Icon name="play" /></span>
-      <span className="exlink-meta"><span className="exlink-title">{t('Watch video')}{sec ? ' · ' + fmtStart(sec) : ''}</span>
-        {!mini && <span className="exlink-sub">{inline ? t('Plays from YouTube, and only once you tap') : t('Opens in YouTube')}</span>}</span>
+      <span className="exlink-meta"><span className="exlink-title">{t('Watch video')}{sec ? ' · ' + fmtStart(sec) : ''}</span></span>
       <Icon name="chevronRight" className="exlink-arr" />
+    </button> : <button type="button" className="exlink-card yt-card"
+      onClick={e => { if (inline) { e.stopPropagation(); setPlaying(true) } else open(e) }}>
+      {!posterErr && <span className="yt-poster">
+        <img src={poster} alt="" loading="lazy" decoding="async" draggable={false} onError={() => setPosterErr(true)} />
+        <span className="yt-play" aria-hidden="true"><Icon name="play" /></span>
+        {sec > 0 && <span className="yt-time">{fmtStart(sec)}</span>}
+      </span>}
+      <span className="yt-bar">
+        <span className="exlink-icon"><Icon name="play" /></span>
+        <span className="exlink-meta"><span className="exlink-title">{t('Watch video')}{sec ? ' · ' + fmtStart(sec) : ''}</span>
+          <span className="exlink-sub">{inline ? t('Plays from YouTube, and only once you tap') : t('Opens in YouTube')}</span></span>
+        <Icon name="chevronRight" className="exlink-arr" />
+      </span>
     </button>}
   </div>
 }
