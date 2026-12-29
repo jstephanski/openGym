@@ -14,6 +14,7 @@ import { replaceSlotExercise } from '../lib/routines.ts'
 import { speedUnitOf } from '../lib/speed.js'
 import { tmAtFor } from '../lib/progression.ts'
 import { viewTarget, exUnitOf } from '../lib/ex-unit.js'
+import { useListReorder, moved } from '../lib/use-list-reorder.js'
 import { exercisePicker, exConfigSheet, menuSheet } from '../sheets.jsx'
 import { Thumb } from './Media.jsx'
 import Icon from './Icon.jsx'
@@ -57,6 +58,31 @@ function ensureDayRoutine(s, routineId, iso) {
   const curIds = routinesForDate(s, iso).map(x => (x.id === orig.id ? copy.id : x.id))
   setDayPick(s, iso, curIds.includes(copy.id) ? curIds : [...curIds, copy.id])
   return copy
+}
+
+function DayRoutineExerciseList({ S, r, shared, onOpen, onReorder }) {
+  const reorder = useListReorder(r.ex.length, (from, to) => onReorder(from, to))
+  return <div className="list" style={{ marginBottom: shared ? 8 : 0 }} ref={reorder.listRef}>
+    {r.ex.map((e, i, all) => {
+      const ex = exOr(e.id)
+      const rowKey = e.id + '#' + all.slice(0, i).filter(x => x.id === e.id).length
+      return <div key={rowKey} className="item tap" data-reorder-row data-reorder-key={rowKey}
+        style={{ width: '100%', ...reorder.rowStyle(i) }} {...reorder.press(i)}>
+        {r.ex.length > 1 && <button type="button" className="reorder-grip" style={{ display: 'grid', marginInlineStart: -4 }}
+          aria-label={t('Move {0}', exerciseNameText(ex))} title={t('Drag to reorder')} {...reorder.handle(i)}><Icon name="grip" /></button>}
+        <button type="button" data-row-open className="row grow" style={{ border: 'none', background: 'transparent', padding: 0, textAlign: 'left', gap: 10, alignItems: 'center', minWidth: 0, cursor: 'pointer', color: 'inherit' }}
+          onClick={() => onOpen(e, i)}>
+          <Thumb ex={ex} />
+          <div className="grow" style={{ minWidth: 0 }}>
+            <div className={`tt ${exerciseNameClass(ex)}`}>{exerciseNameFor(ex)}</div>
+            <div className="ss">{exLine(viewTarget(S, e.id, e), exUnitOf(S, e.id), speedUnitOf(S), tmAtFor(S, e, r))}</div>
+            {e.note && <div className="small dim" style={{ marginTop: 2 }}>{e.note}</div>}
+          </div>
+          <Icon name="chevronRight" className="chev" />
+        </button>
+      </div>
+    })}
+  </div>
 }
 
 export function PlanDaySheet({ iso, nav, close }) {
@@ -230,6 +256,7 @@ export function PlanDaySheet({ iso, nav, close }) {
     close()
     import('./StartSheets.jsx').then(m => m.startOrPreview([r.id]))
   }
+
   return <>
     <h3>{dateLabel}</h3>
     <p className="intg-lead" style={{ marginBottom: 12 }}>
@@ -248,7 +275,7 @@ export function PlanDaySheet({ iso, nav, close }) {
             </div>
           </div>
           <div className="row" style={{ gap: 4, alignItems: 'center', flexShrink: 0 }}>
-              {r.ex.length > 0 && <Button size="sm" variant="primary" icon="play" onClick={() => startWorkout(r)}>{t('Start')}</Button>}
+            {r.ex.length > 0 && <Button size="sm" variant="primary" icon="play" onClick={() => startWorkout(r)}>{t('Start')}</Button>}
             <Button size="sm" variant="tinted" icon="plus" onClick={() => addExerciseToRoutine(r)}>{t('Add exercise')}</Button>
             <button type="button" className="iconbtn" aria-label={t('Full workout editor')} title={t('Full workout editor')} onClick={() => openFullEditor(r, false)}>
               <Icon name="pencil" />
@@ -259,21 +286,13 @@ export function PlanDaySheet({ iso, nav, close }) {
           </div>
         </div>
 
-        {r.ex.length > 0 ? <div className="list" style={{ marginBottom: shared ? 8 : 0 }}>
-          {r.ex.map((e, i) => {
-            const ex = exOr(e.id)
-            return <button key={i} type="button" className="item tap" style={{ width: '100%', textAlign: 'left', border: 'none', background: 'transparent' }}
-              onClick={() => openExerciseConfig(r, e, i)}>
-              <Thumb ex={ex} />
-              <div className="grow" style={{ minWidth: 0 }}>
-                <div className={`tt ${exerciseNameClass(ex)}`}>{exerciseNameFor(ex)}</div>
-                <div className="ss">{exLine(viewTarget(S, e.id, e), exUnitOf(S, e.id), speedUnitOf(S), tmAtFor(S, e, r))}</div>
-                {e.note && <div className="small dim" style={{ marginTop: 2 }}>{e.note}</div>}
-              </div>
-              <Icon name="chevronRight" className="chev" />
-            </button>
-          })}
-        </div> : <p className="muted small" style={{ margin: '4px 0 8px' }}>{t('No exercises yet. Tap Add exercise to pick from the video library.')}</p>}
+        {r.ex.length > 0 ? <DayRoutineExerciseList S={S} r={r} shared={shared}
+          onOpen={(e, i) => openExerciseConfig(r, e, i)}
+          onReorder={(from, to) => editRoutine(r.id, target => {
+            const next = moved(target.ex, from, to)
+            target.ex.splice(0, target.ex.length, ...next)
+            cleanupSg(target.ex)
+          })} /> : <p className="muted small" style={{ margin: '4px 0 8px' }}>{t('No exercises yet. Tap Add exercise to pick from the video library.')}</p>}
 
         {shared && <div className="row between" style={{ alignItems: 'center', marginTop: 4, gap: 8 }}>
           <span className="small dim">{t('Edits here apply to {0} only.', dateLabel)}</span>
