@@ -233,7 +233,6 @@ function Detail({ id, entry, onBack, reloadList }) {
   const moveWorkoutDay = (r, fromIso, toIso) => {
     if (!r || !fromIso || !toIso || fromIso === toIso) return
     const fromWd = new Date(fromIso + 'T12:00:00').getDay()
-    const toWd = new Date(toIso + 'T12:00:00').getDay()
     const week = d.plans?.week || {}
     const ops = []
     const stripMeta = obj => {
@@ -242,6 +241,7 @@ function Detail({ id, entry, onBack, reloadList }) {
       return out
     }
     if (r.schedule?.repeat === false) {
+      // Distinct single-day workout: move it directly to the target date and clean up any legacy weekday pointer.
       const payload = stripMeta(r)
       payload.schedule = {
         ...(r.schedule || {}),
@@ -252,30 +252,29 @@ function Detail({ id, entry, onBack, reloadList }) {
       }
       ops.push({ op: 'routine.put', id: r.id, routine: payload })
       const fromIds = [].concat(week[fromWd] || [])
-      if (fromIds.includes(r.id) && fromWd !== toWd) {
+      if (fromIds.includes(r.id)) {
         ops.push({ op: 'week.set', day: fromWd, ids: fromIds.filter(x => x !== r.id) })
       }
     } else {
-      if (fromWd !== toWd) {
-        const fromIds = [].concat(week[fromWd] || []).filter(x => x !== r.id)
-        const toIds = [].concat(week[toWd] || []).filter(x => x !== r.id)
-        ops.push({ op: 'week.set', day: fromWd, ids: fromIds })
-        ops.push({ op: 'week.set', day: toWd, ids: [...toIds, r.id].slice(-4) })
+      // Repeating weekly workout: keep every other week intact by skipping `fromIso` on the template
+      // and automatically saving a brand-new distinct single-day workout entity onto `toIso`.
+      const updatedTemplate = stripMeta(r)
+      const prevSkips = Array.isArray(r.schedule?.skipDates) ? r.schedule.skipDates : []
+      updatedTemplate.schedule = {
+        ...(r.schedule || { repeat: true }),
+        repeat: true,
+        skipDates: prevSkips.includes(fromIso) ? prevSkips : [...prevSkips, fromIso],
       }
-      const sched = r.schedule
-      if (sched && ((sched.date && toIso < sched.date) || (sched.until && toIso > sched.until) || (fromWd === toWd && sched.date === fromIso))) {
-        const payload = stripMeta(r)
-        payload.schedule = {
-          ...sched,
-          ...(sched.date && (toIso < sched.date || (fromWd === toWd && sched.date === fromIso)) ? { date: toIso } : {}),
-          ...(sched.until && toIso > sched.until ? { until: toIso } : {}),
-        }
-        ops.push({ op: 'routine.put', id: r.id, routine: payload })
+      ops.push({ op: 'routine.put', id: r.id, routine: updatedTemplate })
+
+      const movedCopy = stripMeta(r)
+      movedCopy.schedule = {
+        date: toIso,
+        repeat: false,
+        until: toIso,
+        forRoutineId: null,
       }
-    }
-    if (!ops.length) {
-      toast(t('“{0}” is already scheduled on {1}', r.name, toIso))
-      return
+      ops.push({ op: 'routine.put', routine: movedCopy, origin: { kind: 'trainer', id: 'self' } })
     }
     sendOps(member.id, ops)
       .then(x => {
@@ -299,7 +298,8 @@ function Detail({ id, entry, onBack, reloadList }) {
     }).then(r => r.json()).then(res => { if (!res.ok) throw new Error(res.error || 'Failed'); toast(t('Vitals saved')); load() }).catch(e => toast(e.message || trainerError(e))) : null}
     onRemoveRoutine={writable('plans') && mine ? removeRoutine : null}
     onEditDay={writable('plans') && mine ? (r, date, allRoutines) => openSheet(close => <DayWorkoutSheet member={member} routine={r} date={date} customEx={d.customEx} allRoutines={allRoutines || d.plans?.routines || []} close={close} done={load} />) : null}
-    onAssignDate={writable('plans') && mine ? date => openSheet(close => <AssignSheet members={[asMember]} initialDate={date} close={close} done={load} />) : null}
+    onAssignDate={writable('plans') && mine ? date => openSheet(close => <AssignSheet members={[asMember]} initialDate={date} close={close} done={load}
+      onNewForDate={picked => openSheet(close2 => <DayWorkoutSheet member={member} routine={null} date={picked || date} customEx={d.customEx} allRoutines={d.plans?.routines || []} close={close2} done={load} />)} />) : null}
     onMoveDay={writable('plans') && mine ? moveWorkoutDay : null}
     onDisconnect={mine?.kind === 'trainer' ? disconnect : null} />
 }
